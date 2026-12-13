@@ -249,7 +249,8 @@ async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
     parts.push(json!({ "text": prompt }));
     let body = json!({
         "contents": [{ "role": "user", "parts": parts }],
-        "generationConfig": { "responseMimeType": "application/json", "temperature": 0.4 }
+        // Gemini 3+/4 docs advise keeping the default temperature; lowering it can cause loops.
+        "generationConfig": { "responseMimeType": "application/json" }
     });
     let url = format!(
         "{}/models/{}:generateContent",
@@ -270,6 +271,65 @@ async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
         return Err(AiError::new(None, format!("Gemini tidak mengembalikan teks (finishReason: {reason}).")));
     }
     Ok(text)
+}
+
+#[derive(Debug, serde::Serialize, PartialEq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub display_name: String,
+}
+
+/// True for text/vision chat models; excludes TTS, live, embedding, image-gen, transcribe, etc.
+pub fn is_gemini_text_model(id: &str, methods: &[&str]) -> bool {
+    const EXCLUDE: &[&str] = &["tts", "live", "embedding", "transcribe", "translate", "image", "imagen", "veo", "aqa", "audio", "computer-use", "robotics"];
+    id.starts_with("gemini-")
+        && methods.contains(&"generateContent")
+        && !EXCLUDE.iter().any(|x| id.split(['-', '.']).any(|part| part == *x) || id.contains(&format!("-{x}")))
+}
+
+/// Model family version for sorting/filtering: "gemini-3.8-flash" → 3.8, "gemini-4-hydrogen" → 4.0.
+pub fn gemini_version(id: &str) -> f32 {
+    let rest = id.trim_start_matches("gemini-");
+    let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    num.trim_end_matches('.').parse().unwrap_or(0.0)
+}
+
+/// Live list from the user's Gemini account (GET /models, paginated), newest first.
+pub async fn list_gemini_models(client: &reqwest::Client, api_key: &str) -> Result<Vec<ModelInfo>, AiError> {
+    if api_key.is_empty() {
+        return Err(AiError::fatal("Isi API key Gemini dulu untuk mengambil daftar model."));
+    }
+    let mut out = Vec::new();
+    let mut page_token = String::new();
+    for _ in 0..10 {
+        let mut req = client
+            .get(format!("{}/models", base_url("gemini")))
+            .header("x-goog-api-key", api_key)
+            .query(&[("pageSize", "1000")]);
+        if !page_token.is_empty() {
+            req = req.query(&[("pageToken", page_token.as_str())]);
+        }
+        let v = send_json(req, "Gemini").await?;
+        for m in v.get("models").and_then(Value::as_array).into_iter().flatten() {
+            let id = m.get("name").and_then(Value::as_str).unwrap_or("").trim_start_matches("models/").to_string();
+            let methods: Vec<&str> = m
+                .get("supportedGenerationMethods")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if is_gemini_text_model(&id, &methods) {
+                let display_name = m.get("displayName").and_then(Value::as_str).unwrap_or(&id).to_string();
+                out.push(ModelInfo { id, display_name });
+            }
+        }
+        match v.get("nextPageToken").and_then(Value::as_str) {
+            Some(t) if !t.is_empty() => page_token = t.to_string(),
+            _ => break,
+        }
+    }
+    out.sort_by(|a, b| gemini_version(&b.id).total_cmp(&gemini_version(&a.id)).then(a.id.cmp(&b.id)));
+    out.dedup_by(|a, b| a.id == b.id);
+    Ok(out)
 }
 
 async fn call_openai(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
@@ -411,6 +471,21 @@ mod tests {
         assert_eq!(t, "Red apple");
         assert_eq!(k, vec!["apple", "fruit"]);
         assert_eq!(c, 7);
+    }
+
+    #[test]
+    fn gemini_model_filter_and_version() {
+        let gc = ["generateContent"];
+        assert!(is_gemini_text_model("gemini-3.8-flash", &gc));
+        assert!(is_gemini_text_model("gemini-4-hydrogen", &gc));
+        assert!(is_gemini_text_model("gemini-3.5-flash-lite", &gc));
+        assert!(!is_gemini_text_model("gemini-3.8-flash-lite-tts", &gc));
+        assert!(!is_gemini_text_model("gemini-4-live", &gc));
+        assert!(!is_gemini_text_model("gemini-3.5-transcribe", &gc));
+        assert!(!is_gemini_text_model("gemini-embedding-001", &["embedContent"]));
+        assert_eq!(gemini_version("gemini-3.8-flash"), 3.8);
+        assert_eq!(gemini_version("gemini-4-hydrogen"), 4.0);
+        assert_eq!(gemini_version("gemini-exp-1206"), 0.0);
     }
 
     #[test]

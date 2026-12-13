@@ -23,7 +23,8 @@ pub struct Config {
     pub concurrency: usize,
 }
 
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+/// Gemini 3.8 Flash: GA, vision, stable pricing — a good default for batch metadata.
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4.1-mini";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
 
@@ -54,6 +55,10 @@ impl Config {
             if cfg.model.is_empty() {
                 cfg.model = default.into();
             }
+        }
+        // Gemini 1.x/2.x were shut down (2.5 Flash/Pro on 2026-12-01): move saved configs forward.
+        if is_retired_gemini(&self.gemini.model) {
+            self.gemini.model = DEFAULT_GEMINI_MODEL.into();
         }
         self.concurrency = self.concurrency.clamp(1, 6);
         self
@@ -98,6 +103,11 @@ impl Config {
             "none"
         }
     }
+}
+
+pub fn is_retired_gemini(model: &str) -> bool {
+    let m = model.trim().trim_start_matches("models/");
+    m.starts_with("gemini-1.") || m.starts_with("gemini-2.") || m == "gemini-pro" || m == "gemini-pro-vision"
 }
 
 pub fn mask_key(key: &str) -> String {
@@ -154,6 +164,16 @@ mod tests {
         assert_eq!(mask_key(""), "");
         assert_eq!(mask_key("abc"), "••••");
         assert_eq!(mask_key("sk-1234567890abcd"), "••••abcd");
+    }
+
+    #[test]
+    fn retired_gemini_models_are_migrated() {
+        let mut cfg = Config::default();
+        cfg.gemini.model = "gemini-2.5-flash".into();
+        assert_eq!(cfg.normalized().gemini.model, DEFAULT_GEMINI_MODEL);
+        let mut cfg = Config::default();
+        cfg.gemini.model = "gemini-3.5-flash-lite".into();
+        assert_eq!(cfg.normalized().gemini.model, "gemini-3.5-flash-lite");
     }
 
     #[test]

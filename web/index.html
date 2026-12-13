@@ -199,7 +199,7 @@
     </article>
   </section>
 
-  <footer class="footer"><div>Stock Metadata Studio v0.2 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (maks. 1024px) ke penyedia yang Anda pilih memakai API key Anda.</div>
+  <footer class="footer"><div>Stock Metadata Studio v0.2.1 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (maks. 1024px) ke penyedia yang Anda pilih memakai API key Anda.</div>
     <div style="text-align:right">Bukan alat persetujuan resmi platform. Selalu tinjau sebelum submit.<br/><a href="https://helpx.adobe.com/stock/contributor/help/csv-upload.html" target="_blank" rel="noreferrer">Panduan CSV Adobe Stock ↗</a></div></footer>
 </div>
 
@@ -214,7 +214,10 @@
         <label><input type="radio" name="provider" value="openai" /><span>OpenAI<small>GPT vision</small></span></label>
         <label><input type="radio" name="provider" value="anthropic" /><span>Anthropic<small>Claude</small></span></label>
       </div>
-      <div class="field"><label for="setModel">Model</label><input id="setModel" type="text" list="modelList" autocomplete="off" /><datalist id="modelList"></datalist><p class="hint" id="modelHint"></p></div>
+      <div class="field"><div class="row-between"><label for="setModelPick" class="lbl" style="margin:0">Model</label><button class="linkbtn" id="fetchModels" type="button">↻ Ambil daftar terbaru dari API</button></div>
+        <select id="setModelPick"></select>
+        <input id="setModel" type="text" autocomplete="off" class="hidden" style="margin-top:6px" placeholder="Ketik ID model, mis. gemini-4-hydrogen" />
+        <p class="hint" id="modelHint"></p></div>
       <div class="field"><label for="setKey">API key</label><input id="setKey" type="password" autocomplete="off" placeholder="Tempel API key baru (kosongkan untuk mempertahankan)" />
         <div class="keystate" id="keyState"></div>
         <p class="hint" id="keyLink"></p></div>
@@ -233,7 +236,19 @@ const STORE_ITEMS = 'sms.v2.items', STORE_OPTS = 'sms.v2.options';
 const ANALYSIS_PX = 1024, THUMB_PX = 240;
 const VECTOR_EXT = ['eps', 'ai'], VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v'], IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'];
 const PROVIDERS = {
-  gemini: { label: 'Gemini', models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'], link: 'https://aistudio.google.com/apikey', hint: 'Flash: cepat & murah, cocok untuk batch.' },
+  // Gemini 3.5 → terbaru (diverifikasi Des 2026). Model 1.x/2.x sudah dihentikan Google.
+  gemini: { label: 'Gemini', link: 'https://aistudio.google.com/apikey', hint: 'Untuk ratusan file: 3.8 Flash (seimbang) atau 3.5 Flash-Lite (paling murah).',
+    models: [
+      { id: 'gemini-4-hydrogen', note: 'Terbaru · default umum Gemini 4', group: 'Gemini 4' },
+      { id: 'gemini-4-carbon', note: 'Penalaran berat (lebih mahal)', group: 'Gemini 4' },
+      { id: 'gemini-4-neon', note: 'Penalaran berat (lebih mahal)', group: 'Gemini 4' },
+      { id: 'gemini-4-argon', note: 'Deprecated → dialihkan ke 4 Carbon mulai 15 Des 2026', group: 'Gemini 4' },
+      { id: 'gemini-3.8-flash', note: 'Rekomendasi · GA · seimbang cepat/akurat', group: 'Gemini 3.x' },
+      { id: 'gemini-3.5-flash-lite', note: 'GA · paling murah, untuk batch besar', group: 'Gemini 3.x' },
+      { id: 'gemini-3.6-flash', note: 'Generasi sebelumnya · masih aktif', group: 'Gemini 3.x' },
+      { id: 'gemini-3.7-flash', note: 'Deprecated → dialihkan ke 3.8 Flash', group: 'Gemini 3.x' },
+      { id: 'gemini-3.5-flash', note: 'Deprecated → dialihkan ke 3.6 Flash', group: 'Gemini 3.x' },
+    ] },
   openai: { label: 'OpenAI', models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o'], link: 'https://platform.openai.com/api-keys', hint: 'Model *-mini cukup untuk metadata.' },
   anthropic: { label: 'Claude', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], link: 'https://console.anthropic.com/settings/keys', hint: 'Opus 5.5 paling akurat; Haiku 5.5 jauh lebih murah untuk batch besar.' },
 };
@@ -545,8 +560,7 @@ function renderEngine() {
 }
 function fillProviderFields() {
   const p = $('input[name=provider]:checked')?.value || 'gemini'; const ps = settings.providers[p];
-  $('#setModel').value = ps.model; $('#modelList').replaceChildren(...PROVIDERS[p].models.map(m => el('option', { value: m })));
-  $('#modelHint').textContent = PROVIDERS[p].hint + ' Nama model bisa diketik bebas jika ada versi baru.';
+  renderModelPicker(p, ps.model);
   $('#setKey').value = '';
   const ks = $('#keyState');
   ks.textContent = ps.has_key ? `✓ Key aktif (${ps.key_hint})${ps.key_source === 'env' ? ' dari environment variable' : ''}` : '✗ Belum ada key';
@@ -554,10 +568,41 @@ function fillProviderFields() {
   $('#clearKey').disabled = ps.key_source !== 'saved';
   $('#keyLink').replaceChildren(document.createTextNode('Dapatkan key: '), el('a', { href: PROVIDERS[p].link, target: '_blank', rel: 'noreferrer', text: PROVIDERS[p].link.replace('https://', '') + ' ↗' }));
 }
+// Model picker: curated list (+ live list from the API for Gemini) + manual entry.
+const liveModels = {};
+const currentProvider = () => $('input[name=provider]:checked')?.value || 'gemini';
+const normModel = (m, p) => typeof m === 'string' ? { id: m, note: '', group: PROVIDERS[p].label } : m;
+const familyVersion = (id) => { const v = parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1]); return isNaN(v) ? null : v; };
+function renderModelPicker(p, chosen) {
+  const sel = $('#setModelPick'), curated = PROVIDERS[p].models.map(m => normModel(m, p));
+  const known = new Set(curated.map(m => m.id));
+  const groups = new Map();
+  const add = (g, m) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); };
+  curated.forEach(m => add(m.group, m));
+  (liveModels[p] || []).filter(m => !known.has(m.id)).forEach(m => add('Lainnya dari akun Anda (API)', { id: m.id, note: m.display_name }));
+  const options = [];
+  for (const [g, list] of groups) options.push(el('optgroup', { label: g }, ...list.map(m => el('option', { value: m.id, text: m.note ? `${m.id} — ${m.note}` : m.id }))));
+  options.push(el('optgroup', { label: 'Manual' }, el('option', { value: '__custom', text: 'Ketik ID model sendiri…' })));
+  sel.replaceChildren(...options);
+  const inList = [...sel.options].some(o => o.value === chosen);
+  sel.value = inList ? chosen : '__custom';
+  $('#setModel').value = chosen; $('#setModel').classList.toggle('hidden', inList);
+  $('#fetchModels').classList.toggle('hidden', p !== 'gemini');
+  updateModelHint();
+}
+function updateModelHint() {
+  const p = currentProvider(), id = $('#setModel').value.trim();
+  const m = PROVIDERS[p].models.map(x => normModel(x, p)).find(x => x.id === id);
+  let warn = '';
+  if (m && /Deprecated/.test(m.note)) warn = ' ⚠ Model ini deprecated: Google mengalihkan permintaan otomatis — sebaiknya pilih penggantinya.';
+  const v = p === 'gemini' ? familyVersion(id) : null;
+  if (v !== null && v < 3) warn = ' ⚠ Gemini 1.x/2.x sudah dihentikan Google; permintaan akan gagal.';
+  $('#modelHint').textContent = PROVIDERS[p].hint + warn;
+}
 function openSettings() {
   if (!settings) return;
   $(`input[name=provider][value=${settings.provider}]`).checked = true; $('#setConc').value = settings.concurrency;
-  fillProviderFields(); $('#setNotice').className = 'notice'; $('#settingsModal').classList.add('on'); $('#setModel').focus();
+  fillProviderFields(); $('#setNotice').className = 'notice'; $('#settingsModal').classList.add('on'); $('#setModelPick').focus();
 }
 function closeSettings() { $('#settingsModal').classList.remove('on'); }
 async function saveSettings(extra = {}) {
@@ -635,6 +680,24 @@ function wire() {
   $('#settingsModal').addEventListener('click', e => { if (e.target.id === 'settingsModal') closeSettings(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
   $$('input[name=provider]').forEach(r => r.addEventListener('change', fillProviderFields));
+  $('#setModelPick').addEventListener('change', e => {
+    const custom = e.target.value === '__custom'; $('#setModel').classList.toggle('hidden', !custom);
+    if (custom) { $('#setModel').value = ''; $('#setModel').focus(); } else $('#setModel').value = e.target.value;
+    updateModelHint();
+  });
+  $('#setModel').addEventListener('input', updateModelHint);
+  $('#fetchModels').addEventListener('click', async () => {
+    const b = $('#fetchModels'); b.disabled = true; b.textContent = 'Mengambil…';
+    try {
+      if ($('#setKey').value.trim()) await saveSettings(); // a freshly pasted key must be saved before listing
+      const r = await api('/api/models');
+      // "Mulai dari 3.5": hide older families; unknown naming schemes are kept so future models still show.
+      liveModels.gemini = r.models.filter(m => { const v = familyVersion(m.id); return v === null || v >= 3.5; });
+      renderModelPicker('gemini', $('#setModel').value.trim());
+      notify(`${liveModels.gemini.length} model Gemini (≥ 3.5) tersedia di akun Anda.`, 'success', '#setNotice');
+    } catch (e) { notify(e.message, 'error', '#setNotice'); }
+    finally { b.disabled = false; b.textContent = '↻ Ambil daftar terbaru dari API'; }
+  });
   $('#saveSettings').addEventListener('click', async () => { try { await saveSettings(); notify('Pengaturan disimpan.', 'success', '#setNotice'); if (opts.engine !== 'ai') { opts.engine = 'ai'; persist(); renderEngine(); } } catch (e) { notify(e.message, 'error', '#setNotice'); } });
   $('#clearKey').addEventListener('click', async () => { if (!confirm('Hapus API key tersimpan untuk penyedia ini?')) return; try { await saveSettings({ clear_key: true, api_key: '' }); notify('API key dihapus.', 'success', '#setNotice'); } catch (e) { notify(e.message, 'error', '#setNotice'); } });
   $('#testBtn').addEventListener('click', async () => {

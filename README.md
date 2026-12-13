@@ -50,7 +50,8 @@ cargo run --release
 ## Biaya & privasi
 
 - Mode AI mengirim pratinjau JPEG (maks. 1024 px) + prompt ke penyedia yang Anda pilih. Biaya ditagih oleh penyedia itu ke akun Anda.
-- Untuk batch ratusan file, pakai model murah: `gemini-2.5-flash`, `gpt-4.1-mini`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-5` (paling akurat, lebih mahal).
+- Model Gemini yang tersedia: `gemini-4-hydrogen` (terbaru), `gemini-4-carbon`/`gemini-4-neon` (penalaran berat), `gemini-3.8-flash` (**default**), `gemini-3.6-flash`, `gemini-3.5-flash-lite` (paling murah). Tombol **↻ Ambil daftar terbaru dari API** di Pengaturan AI menampilkan semua model ≥ 3.5 yang aktif di akun Anda, termasuk rilis setelah aplikasi ini dibuat. Gemini 1.x/2.x sudah dihentikan Google; config lama yang memakainya otomatis dipindah ke default.
+- Untuk batch ratusan file, pakai model murah: `gemini-3.5-flash-lite`, `gpt-4.1-mini`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-5` (paling akurat, lebih mahal).
 - API key disimpan di `stock_metadata_studio.config.json` di folder aplikasi (izin file 0600 di macOS/Linux) dan tidak pernah dikirim balik ke browser. **Jangan bagikan file ini.**
 - Alternatif lewat environment variable: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`.
 - Server hanya menerima koneksi dari `127.0.0.1`/`localhost` dan menolak request dari situs lain (proteksi DNS rebinding/CSRF).
@@ -68,7 +69,7 @@ cargo run --release
 ## Pengembangan
 
 ```bash
-cargo test                       # 21 unit test: sanitizer, mesin lokal, parser AI, CSV
+cargo test                       # 23 unit test: sanitizer, mesin lokal, parser AI, CSV
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 ```

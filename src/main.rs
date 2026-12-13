@@ -263,6 +263,15 @@ async fn test_settings(State(state): State<Shared>) -> Response {
     }
 }
 
+/// Live Gemini model list from the user's account (so new releases appear without an app update).
+async fn list_models(State(state): State<Shared>) -> Response {
+    let key = state.config.read().await.effective_key("gemini");
+    match ai::list_gemini_models(&state.http, &key).await {
+        Ok(models) => Json(json!({ "provider": "gemini", "models": models })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e.message),
+    }
+}
+
 async fn export_csv(Json(req): Json<export::ExportRequest>) -> Response {
     match export::build(&req) {
         Ok(file) => Response::builder()
@@ -310,6 +319,7 @@ fn build_app(state: Shared) -> Router {
         .route("/api/categories", get(categories))
         .route("/api/settings", get(get_settings).post(update_settings))
         .route("/api/settings/test", post(test_settings))
+        .route("/api/models", get(list_models))
         .route("/api/analyze", post(analyze))
         .route("/api/export", post(export_csv))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
