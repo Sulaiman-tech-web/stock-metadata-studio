@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f5f6f8" />
+  <title>Stock Metadata Studio</title>
+  <style>
+    :root{--bg:#f5f6f8;--surface:#fff;--ink:#182126;--muted:#68747b;--line:#e5e9ec;--accent:#315b49;--accent2:#dcebe3;--accentDark:#244638;--warm:#f6f0e4;--warmInk:#765c2e;--danger:#a53e3e;--shadow:0 12px 36px rgba(23,37,31,.055);--radius:20px}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5}button,input,textarea,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #9ccbb5;outline-offset:2px}
+    .shell{max-width:1360px;margin:0 auto;padding:0 34px 42px}.topbar{height:84px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e4e8e9;margin-bottom:36px}.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}.brand-mark{width:39px;height:39px;border-radius:12px;background:var(--accent);display:grid;place-items:center;position:relative;overflow:hidden}.brand-mark:before,.brand-mark:after{content:"";position:absolute;width:19px;height:19px;border:2px solid #dff1e6;border-radius:6px;transform:rotate(26deg)}.brand-mark:after{width:10px;height:10px;background:#dff1e6;transform:rotate(26deg)}.brand-copy strong{display:block;font-size:15px;letter-spacing:-.35px}.brand-copy span{display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-top:1px}.top-meta{display:flex;align-items:center;gap:10px}.local-pill,.version-pill{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.65);font-size:11px;font-weight:650;color:#43514b;letter-spacing:.04em}.dot{width:7px;height:7px;border-radius:50%;background:#3d956b;box-shadow:0 0 0 3px #e1f1e7}.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:30px;margin-bottom:25px}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.16em;color:var(--accent);font-weight:800;margin:0 0 12px;display:flex;align-items:center;gap:9px}.eyebrow:before{content:"";width:22px;height:1px;background:var(--accent)}h1{font-size:clamp(31px,4vw,48px);letter-spacing:-2.1px;line-height:1.06;margin:0;font-weight:720;max-width:690px}.hero p{max-width:610px;color:var(--muted);font-size:14px;margin:15px 0 0;line-height:1.75}.hero-note{max-width:250px;color:#6e7976;font-size:12px;text-align:right;line-height:1.7;padding-bottom:5px}.hero-note b{color:var(--ink);font-weight:700}.stat-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:28px 0}.stat{background:rgba(255,255,255,.64);border:1px solid var(--line);border-radius:14px;padding:14px 17px;display:flex;align-items:center;gap:13px}.stat-icon{width:34px;height:34px;border-radius:10px;background:#ecf3ee;color:var(--accent);display:grid;place-items:center;font-weight:800;font-size:15px}.stat strong{display:block;font-size:16px;letter-spacing:-.4px;line-height:1.3}.stat span{display:block;color:var(--muted);font-size:11px;margin-top:2px}.workspace{display:grid;grid-template-columns:minmax(325px,.88fr) minmax(0,1.4fr);gap:18px;align-items:start}.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}.panel-head{display:flex;align-items:flex-start;justify-content:space-between;padding:22px 23px 17px;border-bottom:1px solid var(--line);gap:15px}.panel-title{font-size:15px;font-weight:750;letter-spacing:-.35px;margin:0}.panel-subtitle{font-size:12px;color:var(--muted);margin:5px 0 0;line-height:1.55}.step{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#82908a;border:1px solid var(--line);border-radius:8px;padding:5px 7px;white-space:nowrap}.panel-body{padding:22px 23px 23px}.field{margin-bottom:18px}.label-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}.label-row label,.field>label{font-weight:700;font-size:12px;color:#29332f}.tiny-hint{font-size:10px;color:#84908a}.text-input,select,textarea{width:100%;background:#fbfcfb;border:1px solid #dfe5e1;border-radius:10px;color:var(--ink);padding:11px 12px;outline:none;transition:border-color .15s,box-shadow .15s}.text-input:focus,select:focus,textarea:focus{border-color:#87aa96;box-shadow:0 0 0 3px #e8f2ec}.subject-box{min-height:138px;resize:vertical;line-height:1.65}.hint{font-size:11px;color:var(--muted);margin:7px 0 0;line-height:1.55}.sample-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.sample{border:1px solid #dfe7e1;background:#f8faf8;color:#4c6657;font-size:10px;padding:5px 8px;border-radius:7px}.sample:hover{background:#edf5ef;border-color:#c4d8ca}.grid-fields{display:grid;grid-template-columns:1fr 1fr;gap:13px}.field select{font-size:12px;padding:10px 9px}.field .text-input{font-size:12px}.divider{height:1px;background:var(--line);margin:20px 0}.action-row{display:flex;gap:9px}.primary-btn,.secondary-btn,.text-btn{border:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;font-weight:730;transition:transform .15s,background .15s}.primary-btn{background:var(--accent);color:#fff;padding:12px 15px;flex:1;min-height:44px}.primary-btn:hover{background:var(--accentDark);transform:translateY(-1px)}.primary-btn:disabled{opacity:.65;cursor:wait;transform:none}.secondary-btn{padding:10px 13px;border:1px solid var(--line);background:#fff;color:#35423b;font-size:12px}.secondary-btn:hover{background:#f5f8f5}.text-btn{background:transparent;color:var(--muted);padding:8px 10px;font-size:12px}.text-btn:hover{color:var(--ink);background:#f5f7f5}.microcopy{font-size:10px;color:#87918b;line-height:1.55;margin:12px 0 0;text-align:center}.notice{display:none;margin-top:15px;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.5}.notice.show{display:block}.notice.error{background:#fceded;color:#9d3636}.notice.success{background:#eaf4ee;color:#2e6b4a}.output-panel{min-height:590px}.output-head{align-items:center}.output-head-left{display:flex;align-items:flex-start;gap:12px}.output-glyph{width:36px;height:36px;border:1px solid #e4ebe5;background:#f3f8f4;border-radius:11px;display:grid;place-items:center;color:var(--accent);font-size:18px}.status-mini{font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);background:#e9f3ec;border-radius:999px;padding:6px 9px;white-space:nowrap}.empty-state{min-height:480px;display:flex;align-items:center;justify-content:center;padding:40px;text-align:center}.empty-illustration{width:92px;height:92px;margin:0 auto 22px;border:1px solid #e5ebe6;background:linear-gradient(145deg,#f8faf8,#edf4ee);border-radius:26px;display:grid;place-items:center;position:relative}.paper{width:39px;height:47px;border:1.5px solid #8ba494;border-radius:6px;background:#fff;position:relative;box-shadow:4px 5px 0 #dfeae2}.paper:before,.paper:after{content:"";position:absolute;left:8px;height:2px;background:#b9cdbf;border-radius:2px}.paper:before{top:14px;width:21px;box-shadow:0 7px 0 #b9cdbf}.paper:after{top:28px;width:14px}.empty-state h3{font-size:18px;letter-spacing:-.5px;margin:0 0 8px}.empty-state p{font-size:12px;color:var(--muted);max-width:310px;line-height:1.75;margin:0 auto}.empty-tip{display:inline-flex;margin-top:19px;padding:8px 11px;border:1px dashed #d8e2da;border-radius:9px;color:#75847a;font-size:10px}.results-view{display:none}.results-view.active{display:block}.results-summary{display:flex;align-items:center;justify-content:space-between;padding:15px 22px;background:#fafcf9;border-bottom:1px solid var(--line);gap:10px}.summary-left{display:flex;gap:18px;flex-wrap:wrap}.summary-item{font-size:11px;color:var(--muted)}.summary-item b{color:var(--ink);font-size:12px;margin-right:4px}.summary-actions{display:flex;gap:7px}.summary-actions .secondary-btn{padding:8px 10px;font-size:11px}.result-body{padding:21px 22px 23px}.result-tabs{display:flex;gap:7px;overflow-x:auto;padding-bottom:5px;margin-bottom:20px}.result-tab{border:1px solid var(--line);background:#fff;color:#6e7974;border-radius:8px;padding:7px 10px;font-size:11px;white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}.result-tab.active{border-color:#a8c4b2;background:#eff6f1;color:#315b49;font-weight:750}.active-subject{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:17px}.active-subject strong{font-size:13px;letter-spacing:-.2px}.active-subject span{font-size:10px;color:var(--muted)}.field-output{margin-bottom:17px}.field-output label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#75817a;font-weight:800;display:block;margin-bottom:7px}.field-output input,.field-output textarea{background:#fcfdfc;border-color:#e0e6e1;font-size:13px}.field-output textarea{resize:vertical;min-height:75px;line-height:1.65}.title-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;font-size:10px;color:#87918b}.title-meta .count{font-variant-numeric:tabular-nums}.inline-copy{background:transparent;border:0;color:#426d54;padding:0;font-size:10px;font-weight:750}.inline-copy:hover{text-decoration:underline}.keyword-preview{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}.keyword-chip{font-size:10px;padding:5px 8px;border-radius:7px;background:#f0f5f1;border:1px solid #e1ebe3;color:#496553}.keyword-chip.priority{background:#e3f0e6;border-color:#cedfd2;color:#315b49}.category-line{display:flex;align-items:center;gap:10px;margin-top:2px}.category-line .field-output{flex:1;margin:0}.category-label{font-size:11px;color:var(--muted)}.check-note{border-top:1px solid var(--line);padding-top:15px;margin-top:20px;display:grid;gap:7px}.check-note p{display:flex;align-items:flex-start;gap:8px;color:#7a857f;font-size:10px;line-height:1.55;margin:0}.check{color:var(--accent);font-weight:900}.footer{display:flex;justify-content:space-between;gap:24px;padding:28px 3px 0;color:#88928d;font-size:10px;line-height:1.7}.footer a{color:#587763;text-decoration:none}.footer a:hover{text-decoration:underline}.footer-right{text-align:right}.loading-dot{width:12px;height:12px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+    @media(max-width:950px){.shell{padding:0 22px 30px}.hero{align-items:flex-start;flex-direction:column;gap:12px}.hero-note{text-align:left;max-width:520px}.workspace{grid-template-columns:1fr}.output-panel{min-height:unset}.empty-state{min-height:350px}}
+    @media(max-width:600px){.shell{padding:0 13px 24px}.topbar{height:70px;margin-bottom:26px}.brand-mark{width:35px;height:35px}.brand-copy strong{font-size:13px}.brand-copy span{font-size:9px}.version-pill{display:none}.local-pill{font-size:10px;padding:7px 9px}.hero h1{font-size:34px;letter-spacing:-1.6px}.hero p{font-size:13px}.stat-row{gap:7px;margin:22px 0}.stat{padding:10px 9px;gap:8px;border-radius:11px}.stat-icon{width:29px;height:29px;border-radius:8px;font-size:12px}.stat strong{font-size:14px}.stat span{font-size:9px}.panel-head{padding:18px 16px 14px}.panel-body,.result-body{padding:17px 15px}.grid-fields{gap:10px}.results-summary{padding:12px 14px;align-items:flex-start;flex-direction:column}.summary-actions{width:100%}.summary-actions button{flex:1}.output-head{align-items:flex-start}.status-mini{font-size:9px}.footer{flex-direction:column;gap:7px}.footer-right{text-align:left}.empty-state{padding:28px 18px}.category-line{align-items:flex-start}.action-row{flex-direction:column}.text-btn{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="Stock Metadata Studio beranda">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-copy"><strong>Stock Metadata Studio</strong><span>Creator Toolkit / 01</span></span>
+      </a>
+      <div class="top-meta"><span class="local-pill"><i class="dot"></i> LOCAL ENGINE</span><span class="version-pill">NO API KEY · RUST</span></div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">MICROSTOCK WORKFLOW</p>
+          <h1>Metadata yang rapi.<br/>Workflow yang lebih cepat.</h1>
+          <p>Buat judul, deskripsi, kategori, dan keyword untuk aset microstock lewat generator lokal. Masukkan deskripsi yang akurat, tinjau hasilnya, lalu salin atau ekspor ke CSV.</p>
+        </div>
+        <div class="hero-note"><b>Privat secara lokal.</b><br/>Tidak memerlukan API key, akun AI, atau pengiriman file ke layanan eksternal. Mesin ini menggunakan aturan dan kamus bawaan.</div>
+      </section>
+
+      <section class="stat-row" aria-label="Ringkasan batas metadata">
+        <div class="stat"><span class="stat-icon">Aa</span><div><strong>70 karakter</strong><span>Target panjang judul</span></div></div>
+        <div class="stat"><span class="stat-icon">#</span><div><strong>49 keyword</strong><span>Batas generator per aset</span></div></div>
+        <div class="stat"><span class="stat-icon">⇩</span><div><strong>CSV export</strong><span>Untuk alur batch metadata</span></div></div>
+      </section>
+
+      <section class="workspace">
+        <article class="panel input-panel">
+          <div class="panel-head"><div><h2 class="panel-title">Input aset</h2><p class="panel-subtitle">Satu deskripsi per baris. Bisa masukkan banyak aset sekaligus.</p></div><span class="step">STEP 01</span></div>
+          <div class="panel-body">
+            <form id="metadataForm">
+              <div class="field">
+                <div class="label-row"><label for="subjects">Subjek atau deskripsi</label><span class="tiny-hint">Maks. 100 baris</span></div>
+                <textarea id="subjects" class="subject-box" required placeholder="blue sky with fluffy white clouds&#10;minimal yellow smiley face vector icon&#10;map of the United States"></textarea>
+                <p class="hint">Tulis apa yang benar-benar terlihat pada aset. Pilih bahasa metadata di bawah dan gunakan bahasa yang sama untuk subjek.</p>
+                <div class="sample-row"><button class="sample" type="button" data-sample="blue sky with fluffy white clouds">Clouds</button><button class="sample" type="button" data-sample="minimal yellow smiley face icon">Smiley icon</button><button class="sample" type="button" data-sample="map of the United States">USA map</button><button class="sample" type="button" data-sample="pink flower isolated on white background">Flower</button></div>
+              </div>
+              <div class="grid-fields">
+                <div class="field"><div class="label-row"><label for="language">Bahasa metadata</label></div><select id="language"><option value="en" selected>English</option><option value="id">Bahasa Indonesia</option></select></div>
+                <div class="field"><div class="label-row"><label for="assetType">Jenis aset</label></div><select id="assetType"><option value="vector" selected>Vector</option><option value="illustration">Illustration</option><option value="photo">Photo</option><option value="video">Video</option><option value="3d">3D render</option></select></div>
+                <div class="field"><div class="label-row"><label for="style">Gaya visual</label></div><select id="style"><option value="none">Tidak ditentukan</option><option value="minimal">Minimal</option><option value="realistic">Realistic</option><option value="flat">Flat design</option><option value="line-art">Line art</option><option value="watercolor">Watercolor</option><option value="3d-style">3D style</option><option value="abstract">Abstract</option></select></div>
+                <div class="field"><div class="label-row"><label for="background">Latar belakang</label></div><select id="background"><option value="none">Tidak ditentukan</option><option value="transparent">Transparent</option><option value="white">White</option><option value="gradient">Gradient</option><option value="solid">Solid color</option></select></div>
+                <div class="field"><div class="label-row"><label for="orientation">Komposisi</label></div><select id="orientation"><option value="none">Tidak ditentukan</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option><option value="square">Square</option><option value="vertical">Vertical</option><option value="horizontal">Horizontal</option></select></div>
+                <div class="field"><div class="label-row"><label for="extraKeywords">Keyword tambahan</label><span class="tiny-hint">Opsional</span></div><input id="extraKeywords" class="text-input" placeholder="mis. copy space, isolated" /></div>
+              </div>
+              <div class="divider"></div>
+              <div class="action-row"><button class="primary-btn" id="generateBtn" type="submit"><span>Generate metadata</span><span aria-hidden="true">↗</span></button><button class="text-btn" id="clearBtn" type="button">Reset</button></div>
+              <p class="microcopy">Rule-based engine · tidak mengenali piksel gambar · hasil perlu ditinjau sebelum upload.</p>
+              <div class="notice" id="formNotice" role="status" aria-live="polite"></div>
+            </form>
+          </div>
+        </article>
+
+        <article class="panel output-panel">
+          <div class="panel-head output-head"><div class="output-head-left"><span class="output-glyph" aria-hidden="true">✳</span><div><h2 class="panel-title">Metadata workspace</h2><p class="panel-subtitle">Edit output sebelum menyalin atau mengunduhnya.</p></div></div><span class="step">STEP 02</span></div>
+          <div class="empty-state" id="emptyState"><div><div class="empty-illustration"><span class="paper"></span></div><h3>Metadata Anda akan muncul di sini</h3><p>Masukkan deskripsi aset di panel kiri lalu tekan Generate Metadata untuk membuat draft judul, deskripsi, dan keyword.</p><span class="empty-tip">Tips: keyword pertama harus paling relevan.</span></div></div>
+          <div class="results-view" id="resultsView">
+            <div class="results-summary"><div class="summary-left"><span class="summary-item"><b id="resultCount">0</b> aset dibuat</span><span class="summary-item"><b>49</b> max keyword / aset</span></div><div class="summary-actions"><button class="secondary-btn" id="copyAllBtn" type="button">▣ Salin metadata</button><button class="secondary-btn" id="csvBtn" type="button">↓ Export CSV</button></div></div>
+            <div class="result-body">
+              <div class="result-tabs" id="resultTabs" aria-label="Pilih hasil metadata"></div>
+              <div class="active-subject"><strong id="activeSubject">Aset terpilih</strong><span id="activeCounter">1 dari 1</span></div>
+              <div class="field-output"><div class="label-row"><label for="outTitle">Title</label><button class="inline-copy" id="copyTitleBtn" type="button">SALIN TITLE ↗</button></div><input id="outTitle" maxlength="200" /><div class="title-meta"><span>Disarankan maksimal 70 karakter</span><span class="count" id="titleCount">0 / 70</span></div></div>
+              <div class="field-output"><div class="label-row"><label for="outDescription">Description</label><button class="inline-copy" id="copyDescriptionBtn" type="button">SALIN DESKRIPSI ↗</button></div><textarea id="outDescription" rows="3"></textarea></div>
+              <div class="field-output"><div class="label-row"><label for="outKeywords">Keywords — urutkan berdasarkan relevansi</label><button class="inline-copy" id="copyKeywordsBtn" type="button">SALIN KEYWORDS ↗</button></div><textarea id="outKeywords" rows="5" placeholder="keyword one, keyword two, keyword three"></textarea><div class="title-meta"><span>Gunakan satu bahasa dan hapus istilah yang tidak akurat.</span><span class="count" id="keywordCount">0 / 49</span></div><div class="keyword-preview" id="keywordPreview"></div></div>
+              <div class="category-line"><div class="field-output"><label for="outCategory">Suggested category</label><input id="outCategory" /></div><span class="category-label">Saran kategori</span></div>
+              <div class="check-note" id="notesArea"></div>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <footer class="footer"><div>Stock Metadata Studio <span aria-hidden="true">·</span> Built with Rust + Axum<br/>Metadata generator lokal untuk membantu workflow kreator microstock.</div><div class="footer-right">Bukan alat persetujuan resmi Adobe Stock.<br/><a href="https://helpx.adobe.com/stock/contributor/content-policies-guidelines/metadata/tips-effective-titles-keywords.html" target="_blank" rel="noreferrer">Pedoman judul & keyword Adobe Stock ↗</a></div></footer>
+  </div>
+
+  <script>
+    const $ = (selector) => document.querySelector(selector);
+    let results = [];
+    let activeIndex = 0;
+    const form = $('#metadataForm');
+    const notice = $('#formNotice');
+    const generateBtn = $('#generateBtn');
+
+    function getOptions() {
+      return {
+        language: $('#language').value,
+        asset_type: $('#assetType').value,
+        style: $('#style').value,
+        background: $('#background').value,
+        orientation: $('#orientation').value,
+        extra_keywords: $('#extraKeywords').value
+      };
+    }
+    function showNotice(message, kind = 'success') {
+      notice.textContent = message;
+      notice.className = `notice show ${kind}`;
+    }
+    function setLoading(loading) {
+      generateBtn.disabled = loading;
+      generateBtn.innerHTML = loading ? '<span class="loading-dot" aria-hidden="true"></span><span>Membuat metadata...</span>' : '<span>Generate metadata</span><span aria-hidden="true">↗</span>';
+    }
+    function keywordsFor(item) {
+      return Array.isArray(item.keywords) ? item.keywords : String(item.keywords || '').split(',').map(s => s.trim()).filter(Boolean);
+    }
+    function renderTabs() {
+      const tabs = $('#resultTabs');
+      tabs.replaceChildren();
+      results.forEach((item, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `result-tab${index === activeIndex ? ' active' : ''}`;
+        button.textContent = `${String(index + 1).padStart(2, '0')} · ${item.subject}`;
+        button.title = item.subject;
+        button.addEventListener('click', () => selectResult(index));
+        tabs.appendChild(button);
+      });
+    }
+    function renderNotes(item) {
+      const root = $('#notesArea');
+      root.replaceChildren();
+      (item.notes || []).forEach(note => {
+        const p = document.createElement('p');
+        const mark = document.createElement('span');
+        mark.className = 'check'; mark.textContent = '✓';
+        const span = document.createElement('span'); span.textContent = note;
+        p.append(mark, span); root.appendChild(p);
+      });
+    }
+    function renderKeywordPreview() {
+      const list = $('#outKeywords').value.split(',').map(s => s.trim()).filter(Boolean);
+      $('#keywordCount').textContent = `${list.length} / 49`;
+      const root = $('#keywordPreview'); root.replaceChildren();
+      list.slice(0, 10).forEach((word, index) => {
+        const chip = document.createElement('span');
+        chip.className = `keyword-chip${index < 10 ? ' priority' : ''}`;
+        chip.textContent = `${index + 1}. ${word}`;
+        root.appendChild(chip);
+      });
+    }
+    function renderActive() {
+      if (!results.length) return;
+      const item = results[activeIndex];
+      $('#emptyState').style.display = 'none';
+      $('#resultsView').classList.add('active');
+      $('#resultCount').textContent = results.length;
+      $('#activeSubject').textContent = item.subject;
+      $('#activeCounter').textContent = `${activeIndex + 1} dari ${results.length}`;
+      $('#outTitle').value = item.title;
+      $('#outDescription').value = item.description;
+      $('#outKeywords').value = keywordsFor(item).join(', ');
+      $('#outCategory').value = item.category;
+      $('#titleCount').textContent = `${item.title.length} / 70`;
+      renderKeywordPreview();
+      renderNotes(item);
+      renderTabs();
+    }
+    function syncActive() {
+      if (!results.length) return;
+      const item = results[activeIndex];
+      item.title = $('#outTitle').value;
+      item.description = $('#outDescription').value;
+      item.keywords = $('#outKeywords').value.split(',').map(s => s.trim()).filter(Boolean);
+      item.category = $('#outCategory').value;
+      $('#titleCount').textContent = `${item.title.length} / 70`;
+      renderKeywordPreview();
+      const tabs = [...$('#resultTabs').children];
+      if (tabs[activeIndex]) tabs[activeIndex].title = `${item.subject} — ${item.title}`;
+    }
+    function selectResult(index) {
+      syncActive();
+      activeIndex = index;
+      renderActive();
+    }
+    function activeMetadataText(item) {
+      return `Title: ${item.title}\nDescription: ${item.description}\nKeywords: ${keywordsFor(item).join(', ')}\nCategory: ${item.category}`;
+    }
+    async function copyText(text, label) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showNotice(`${label} berhasil disalin.`, 'success');
+      } catch (_) {
+        const area = document.createElement('textarea'); area.value = text; area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area); area.select();
+        const ok = document.execCommand('copy'); area.remove();
+        showNotice(ok ? `${label} berhasil disalin.` : 'Clipboard tidak tersedia. Pilih dan salin teks secara manual.', ok ? 'success' : 'error');
+      }
+    }
+    function csvEscape(value) { return `"${String(value ?? '').replace(/"/g, '""')}"`; }
+    function exportCsv() {
+      syncActive();
+      if (!results.length) return;
+      const rows = [['Subject', 'Title', 'Description', 'Keywords', 'Category']];
+      results.forEach(item => rows.push([item.subject, item.title, item.description, keywordsFor(item).join(', '), item.category]));
+      const csv = '\ufeff' + rows.map(row => row.map(csvEscape).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'stock-metadata.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      showNotice('CSV berhasil disiapkan untuk diunduh.', 'success');
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const subjects = $('#subjects').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (!subjects.length) { showNotice('Masukkan setidaknya satu subjek.', 'error'); return; }
+      if (subjects.length > 100) { showNotice('Maksimal 100 subjek per proses.', 'error'); return; }
+      setLoading(true);
+      notice.className = 'notice';
+      try {
+        const response = await fetch('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subjects, options: getOptions() }) });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Gagal membuat metadata.');
+        results = data.results || [];
+        activeIndex = 0;
+        renderActive();
+        showNotice(`${results.length} draft metadata berhasil dibuat. Periksa kembali relevansi setiap keyword.`, 'success');
+      } catch (error) {
+        showNotice(`${error.message || 'Tidak dapat terhubung ke server Rust.'} Pastikan aplikasi dijalankan dengan cargo run.`, 'error');
+      } finally { setLoading(false); }
+    });
+
+    $('#outTitle').addEventListener('input', syncActive);
+    $('#outDescription').addEventListener('input', syncActive);
+    $('#outKeywords').addEventListener('input', syncActive);
+    $('#outCategory').addEventListener('input', syncActive);
+    $('#copyTitleBtn').addEventListener('click', () => { syncActive(); copyText(results[activeIndex]?.title || '', 'Title'); });
+    $('#copyDescriptionBtn').addEventListener('click', () => { syncActive(); copyText(results[activeIndex]?.description || '', 'Deskripsi'); });
+    $('#copyKeywordsBtn').addEventListener('click', () => { syncActive(); copyText(keywordsFor(results[activeIndex] || {}).join(', '), 'Keywords'); });
+    $('#copyAllBtn').addEventListener('click', () => { syncActive(); copyText(results.map(activeMetadataText).join('\n\n---\n\n'), 'Metadata'); });
+    $('#csvBtn').addEventListener('click', exportCsv);
+    $('#clearBtn').addEventListener('click', () => {
+      form.reset(); $('#language').value = 'en'; $('#assetType').value = 'vector'; $('#subjects').value = ''; results = []; activeIndex = 0;
+      $('#resultsView').classList.remove('active'); $('#emptyState').style.display = 'flex'; notice.className = 'notice';
+    });
+    document.querySelectorAll('[data-sample]').forEach(button => button.addEventListener('click', () => {
+      const current = $('#subjects').value.trim();
+      $('#subjects').value = current ? `${current}\n${button.dataset.sample}` : button.dataset.sample;
+      $('#subjects').focus();
+    }));
+  </script>
+</body>
+</html>
