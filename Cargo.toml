@@ -1,12 +1,20 @@
 [package]
 name = "stock_metadata_studio"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Local, API-key-free metadata helper for microstock contributors"
+description = "Local metadata studio for microstock contributors: AI vision (bring your own key) + offline rule engine"
 license = "MIT"
 
 [dependencies]
 axum = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "fs", "signal"] }
+# rustls: no OpenSSL dependency, so the Windows build is a single self-contained .exe
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

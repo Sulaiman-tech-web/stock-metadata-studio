@@ -1,0 +1,165 @@
+//! Persistent local settings (provider, model, API keys). Keys are stored only in a local
+//! JSON file next to where the app runs and are never sent back to the browser in full.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProviderCfg {
+    pub api_key: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// "gemini" | "openai" | "anthropic"
+    pub provider: String,
+    pub gemini: ProviderCfg,
+    pub openai: ProviderCfg,
+    pub anthropic: ProviderCfg,
+    /// Parallel AI requests from the UI (1..=6).
+    pub concurrency: usize,
+}
+
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4.1-mini";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            provider: "gemini".into(),
+            gemini: ProviderCfg { api_key: String::new(), model: DEFAULT_GEMINI_MODEL.into() },
+            openai: ProviderCfg { api_key: String::new(), model: DEFAULT_OPENAI_MODEL.into() },
+            anthropic: ProviderCfg { api_key: String::new(), model: DEFAULT_ANTHROPIC_MODEL.into() },
+            concurrency: 3,
+        }
+    }
+}
+
+impl Config {
+    pub fn normalized(mut self) -> Self {
+        if !["gemini", "openai", "anthropic"].contains(&self.provider.as_str()) {
+            self.provider = "gemini".into();
+        }
+        for (cfg, default) in [
+            (&mut self.gemini, DEFAULT_GEMINI_MODEL),
+            (&mut self.openai, DEFAULT_OPENAI_MODEL),
+            (&mut self.anthropic, DEFAULT_ANTHROPIC_MODEL),
+        ] {
+            cfg.model = cfg.model.trim().to_string();
+            cfg.api_key = cfg.api_key.trim().to_string();
+            if cfg.model.is_empty() {
+                cfg.model = default.into();
+            }
+        }
+        self.concurrency = self.concurrency.clamp(1, 6);
+        self
+    }
+
+    pub fn provider_cfg(&self, provider: &str) -> &ProviderCfg {
+        match provider {
+            "openai" => &self.openai,
+            "anthropic" => &self.anthropic,
+            _ => &self.gemini,
+        }
+    }
+
+    pub fn provider_cfg_mut(&mut self, provider: &str) -> &mut ProviderCfg {
+        match provider {
+            "openai" => &mut self.openai,
+            "anthropic" => &mut self.anthropic,
+            _ => &mut self.gemini,
+        }
+    }
+
+    /// Effective key: the saved key, else the conventional environment variable.
+    pub fn effective_key(&self, provider: &str) -> String {
+        let saved = &self.provider_cfg(provider).api_key;
+        if !saved.is_empty() {
+            return saved.clone();
+        }
+        let var = match provider {
+            "openai" => "OPENAI_API_KEY",
+            "anthropic" => "ANTHROPIC_API_KEY",
+            _ => "GEMINI_API_KEY",
+        };
+        std::env::var(var).unwrap_or_default().trim().to_string()
+    }
+
+    pub fn key_source(&self, provider: &str) -> &'static str {
+        if !self.provider_cfg(provider).api_key.is_empty() {
+            "saved"
+        } else if !self.effective_key(provider).is_empty() {
+            "env"
+        } else {
+            "none"
+        }
+    }
+}
+
+pub fn mask_key(key: &str) -> String {
+    let n = key.chars().count();
+    if n == 0 {
+        String::new()
+    } else if n <= 8 {
+        "••••".into()
+    } else {
+        let tail: String = key.chars().skip(n - 4).collect();
+        format!("••••{tail}")
+    }
+}
+
+pub fn config_path() -> PathBuf {
+    std::env::var_os("SMS_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("stock_metadata_studio.config.json"))
+}
+
+pub fn load(path: &Path) -> Config {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Config>(&text) {
+            Ok(cfg) => cfg.normalized(),
+            Err(err) => {
+                eprintln!("Peringatan: {} tidak valid ({err}). Memakai pengaturan default.", path.display());
+                Config::default()
+            }
+        },
+        Err(_) => Config::default(),
+    }
+}
+
+/// Atomic save (write temp file + rename) so a crash never leaves a half-written config.
+pub async fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
+    let json = serde_json::to_vec_pretty(cfg).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    tokio::fs::write(&tmp, json).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // API keys inside: owner read/write only.
+        tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).await?;
+    }
+    tokio::fs::rename(&tmp, path).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_never_reveals_short_keys() {
+        assert_eq!(mask_key(""), "");
+        assert_eq!(mask_key("abc"), "••••");
+        assert_eq!(mask_key("sk-1234567890abcd"), "••••abcd");
+    }
+
+    #[test]
+    fn normalized_fixes_bad_values() {
+        let cfg = Config { provider: "x".into(), concurrency: 99, ..Default::default() }.normalized();
+        assert_eq!(cfg.provider, "gemini");
+        assert_eq!(cfg.concurrency, 6);
+    }
+}

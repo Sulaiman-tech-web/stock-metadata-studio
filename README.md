@@ -1,67 +1,92 @@
-# Stock Metadata Studio
+# Stock Metadata Studio v0.2
 
-Aplikasi web lokal untuk membantu menyusun draft metadata microstock. Backend ditulis dengan Rust + Axum; antarmukanya HTML/CSS/JavaScript tanpa framework frontend.
+Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengekspornya ke **CSV upload massal Adobe Stock, Freepik, dan Vecteezy**.
 
-## Fitur
+- **Mode AI Vision:** AI melihat pratinjau gambar. Pilih Google Gemini, OpenAI, atau Anthropic Claude dengan API key Anda sendiri.
+- **Mode Lokal:** offline dan gratis, memakai kamus ±50 topik (EN/ID). Mode ini tidak melihat gambar.
+- Drag & drop banyak file sekaligus: JPG/PNG/WEBP, SVG, video MP4/MOV (frame diambil otomatis), dan EPS/AI yang dipasangkan dengan JPG pratinjau bernama sama.
+- Editor keyword: drag untuk mengurutkan, × untuk menghapus, tempel daftar keyword sekaligus.
+- Keyword merek dagang (Nike, Disney, iPhone, dll.) otomatis dibuang. Duplikat dan variasi kapitalisasi dirapikan.
+- Hasil tersimpan otomatis di browser, jadi tidak hilang saat halaman di-refresh.
 
-- Generator judul, deskripsi, rekomendasi kategori, dan keyword berdasarkan deskripsi aset yang dimasukkan.
-- Proses batch hingga 100 subjek (satu subjek per baris).
-- Pengaturan bahasa metadata, jenis aset, gaya visual, latar, orientasi, dan keyword tambahan.
-- Edit hasil sebelum disalin atau diekspor.
-- Salin title, deskripsi, keyword, atau seluruh metadata.
-- Ekspor CSV yang bisa dibuka di Excel/LibreOffice.
-- Tidak membutuhkan API key dan tidak mengirim input ke layanan AI eksternal.
+## Cara menjalankan
 
-## Persyaratan
+### Windows (tanpa instal apa pun)
+1. Ekstrak ZIP.
+2. Klik dua kali `stock_metadata_studio.exe` (atau `run-windows.bat`). Browser akan terbuka otomatis di `http://127.0.0.1:3000`.
+3. Untuk berhenti, tutup jendela konsol atau tekan `Ctrl+C`.
 
-- Rust stable dan Cargo. Instalasi: https://rust-lang.org/tools/install/
-- Koneksi internet hanya diperlukan saat pertama kali Cargo mengunduh dependency, kecuali dependency telah tersedia di cache lokal.
+> Windows SmartScreen bisa memperingatkan karena file EXE tidak ditandatangani. Pilih **More info → Run anyway**, atau build sendiri dari source.
 
-## Menjalankan di Windows
-
-1. Ekstrak ZIP ini.
-2. Instal Rust dari halaman resmi di atas jika belum terpasang.
-3. Buka folder `stock_metadata_studio` di Terminal / PowerShell.
-4. Jalankan:
-
-   ```powershell
-   cargo run
-   ```
-
-5. Buka http://127.0.0.1:3000 pada browser.
-6. Untuk menghentikan server, tekan `Ctrl+C` pada terminal.
-
-Alternatif, klik dua kali `run-windows.bat`.
-
-## Menjalankan di macOS / Linux
-
-Dari folder proyek:
-
+### Dari source (Windows/macOS/Linux)
+Butuh Rust stable (https://rust-lang.org/tools/install/).
 ```bash
-chmod +x run-unix.sh
-./run-unix.sh
+cargo run --release
 ```
 
-atau gunakan `cargo run`.
+## Alur kerja
 
-## Cara menggunakan
+1. **Pengaturan AI** (ikon ⚙): pilih penyedia, tempel API key, lalu tekan **Tes koneksi**.
+   - Gemini: https://aistudio.google.com/apikey (ada kuota gratis)
+   - OpenAI: https://platform.openai.com/api-keys
+   - Claude: https://console.anthropic.com/settings/keys
+2. Seret file ke panel kiri. Untuk vektor, sertakan `nama.eps` **dan** `nama.jpg`.
+3. Atur bahasa, jumlah keyword, keyword wajib (misalnya nama lokasi), dan tandai jika aset dibuat dengan AI.
+4. Tekan **Generate metadata**. Proses berjalan paralel (default 3) dengan retry otomatis saat kena rate limit.
+5. Tinjau tiap aset. Isi **Petunjuk** untuk fakta yang tidak terlihat (lokasi, spesies, nama acara), lalu tekan **↻ Ulangi**.
+6. Pilih format, lalu **Unduh CSV** dan upload ke portal kontributor.
 
-1. Pilih bahasa metadata. Untuk hasil konsisten, masukkan subjek dalam bahasa yang sama.
-2. Deskripsikan konten yang benar-benar tampak. Satu subjek per baris untuk batch.
-3. Pilih jenis aset dan atribut hanya jika benar-benar sesuai (contohnya jangan memilih latar transparan bila aset tidak transparan).
-4. Tekan **Generate metadata**.
-5. Edit judul, deskripsi, keyword, atau kategori di panel hasil.
-6. Salin metadata atau unduh CSV.
+## Format CSV
 
-## Catatan penting
+| Format | Kolom | Catatan |
+|---|---|---|
+| Adobe Stock | `Filename,Title,Keywords,Category,Releases` | Category berupa ID angka 1–21. Tanpa BOM. |
+| Freepik | `Filename;Title;Keywords;Prompt;Model` | Pemisah titik koma. Prompt/Model untuk konten AI; prompt kosong diisi dari deskripsi. |
+| Vecteezy | `Filename,Title,Description,Keywords,License` | License `pro`/`free`. |
+| Semua kolom | Filename, Title, Description, Keywords, jumlah, kategori | Untuk Excel (dengan BOM, aman dari formula injection). |
 
-Ini **bukan model AI atau sistem pengenalan gambar**. Generator menggunakan aturan, token dari teks, dan kamus lokal kecil untuk menyarankan keyword. Ia tidak melihat atau menganalisis piksel gambar. Deskripsi yang dimasukkan harus akurat, dan setiap keyword perlu diperiksa agar tidak menyesatkan atau tidak relevan. Sistem ini tidak menjamin aset diterima oleh platform microstock.
+**Filename harus sama persis dengan file yang diupload.** Format template platform bisa berubah, jadi cocokkan dengan contoh CSV terbaru di portal kontributor sebelum upload massal pertama.
 
-Batas 70 karakter untuk judul dan 49 keyword mengikuti panduan Adobe Stock yang dirujuk saat proyek dibuat; periksa pedoman terbaru platform tujuan sebelum upload.
+## Biaya & privasi
 
-## Sumber referensi
+- Mode AI mengirim pratinjau JPEG (maks. 1024 px) + prompt ke penyedia yang Anda pilih. Biaya ditagih oleh penyedia itu ke akun Anda.
+- Untuk batch ratusan file, pakai model murah: `gemini-2.5-flash`, `gpt-4.1-mini`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-5` (paling akurat, lebih mahal).
+- API key disimpan di `stock_metadata_studio.config.json` di folder aplikasi (izin file 0600 di macOS/Linux) dan tidak pernah dikirim balik ke browser. **Jangan bagikan file ini.**
+- Alternatif lewat environment variable: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`.
+- Server hanya menerima koneksi dari `127.0.0.1`/`localhost` dan menolak request dari situs lain (proteksi DNS rebinding/CSRF).
 
-- Adobe Stock — judul dan keyword efektif: https://helpx.adobe.com/stock/contributor/content-policies-guidelines/metadata/tips-effective-titles-keywords.html
-- Adobe Stock — pedoman pengiriman konten: https://helpx.adobe.com/stock/contributor/get-started/manage-your-account/account-submission-guidelines.html
-- Axum documentation: https://docs.rs/axum/latest/axum/
-- Cargo `run`: https://doc.rust-lang.org/cargo/commands/cargo-run.html
+## Konfigurasi lanjutan (environment variable)
+
+| Variabel | Fungsi |
+|---|---|
+| `PORT` | Port awal (default 3000; otomatis mencoba +1 s/d +9 jika terpakai) |
+| `NO_BROWSER=1` | Tidak membuka browser otomatis |
+| `SMS_CONFIG` | Lokasi file pengaturan |
+| `SMS_OPENAI_BASE_URL` | Endpoint yang kompatibel dengan OpenAI (OpenRouter, LM Studio, Ollama: `http://localhost:11434/v1`) |
+| `SMS_GEMINI_BASE_URL`, `SMS_ANTHROPIC_BASE_URL` | Override endpoint (proxy/testing) |
+
+## Pengembangan
+
+```bash
+cargo test                       # 21 unit test: sanitizer, mesin lokal, parser AI, CSV
+cargo build --release            # binary native
+cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
+```
+
+Struktur:
+```
+src/main.rs          HTTP server (Axum), routing, host guard, settings API
+src/ai.rs            Gemini / OpenAI / Claude: prompt, retry+backoff, parsing JSON
+src/local_engine.rs  Mesin offline berbasis kamus topik
+src/models.rs        Kategori Adobe, opsi, sanitizer (limit, dedup, trademark)
+src/export.rs        Penulis CSV per platform
+src/config.rs        Penyimpanan pengaturan (atomic write)
+web/index.html       UI (vanilla JS, di-embed ke binary)
+```
+
+## Batasan
+
+- AI bisa salah. Tinjau setiap judul dan keyword sebelum submit; akurasi metadata adalah tanggung jawab kontributor.
+- EPS/AI tanpa JPG pratinjau hanya dianalisis dari nama file/petunjuk.
+- Pratinjau gambar tidak disimpan saat halaman di-refresh. Metadata tetap tersimpan, tapi untuk analisis ulang dengan gambar, seret file lagi.
+- Bukan alat resmi Adobe/Freepik/Vecteezy dan tidak menjamin aset diterima.

@@ -1,5 +1,9 @@
 @echo off
 cd /d "%~dp0"
-echo Starting Stock Metadata Studio...
-cargo run
+if exist "stock_metadata_studio.exe" (
+  stock_metadata_studio.exe
+) else (
+  echo Menjalankan dari source code (butuh Rust)...
+  cargo run --release
+)
 pause
