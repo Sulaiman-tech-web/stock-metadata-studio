@@ -1,4 +1,9 @@
+// Release builds on Windows are GUI apps (no console window).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod ai;
+#[cfg(windows)]
+mod desktop;
 mod config;
 mod export;
 mod local_engine;
@@ -286,30 +291,90 @@ async fn export_csv(Json(req): Json<export::ExportRequest>) -> Response {
 
 // ---------------------------------------------------------------- startup
 
+/// Browser mode (Linux/macOS, or `--browser` on Windows): open the UI in the default browser.
 fn open_browser(url: &str) {
     if std::env::var_os("NO_BROWSER").is_some() {
         return;
     }
     #[cfg(target_os = "windows")]
-    let result = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    desktop::open_external(url);
     #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open").arg(url).spawn();
+    let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let result = std::process::Command::new("xdg-open").arg(url).spawn();
-    if result.is_err() {
+    if std::process::Command::new("xdg-open").arg(url).spawn().is_err() {
         println!("Buka manual di browser: {url}");
     }
 }
 
-async fn bind() -> (tokio::net::TcpListener, u16) {
-    let preferred: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
+/// Default port for the browser/server mode.
+const SERVER_PORT: u16 = 3000;
+/// Desktop app port: uncommon, and fixed so the WebView origin (and its saved data) stays stable.
+#[cfg_attr(not(windows), allow(dead_code))]
+const DESKTOP_PORT: u16 = 47821;
+
+/// Bind 127.0.0.1 on `PORT` (env) or `preferred`, trying the next 9 ports if busy.
+async fn bind(preferred: u16) -> Result<(tokio::net::TcpListener, u16), String> {
+    let preferred: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(preferred);
     for port in preferred..preferred.saturating_add(10) {
         if let Ok(listener) = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await {
-            return (listener, port);
+            return Ok((listener, port));
         }
     }
-    eprintln!("Gagal membuka port {preferred}–{}. Tutup aplikasi lain atau set PORT.", preferred + 9);
-    std::process::exit(1);
+    Err(format!("Gagal membuka port {preferred}–{}. Tutup aplikasi lain atau set PORT.", preferred.saturating_add(9)))
+}
+
+/// Run the HTTP server until Ctrl+C (or until the process exits, in desktop mode).
+async fn serve(listener: tokio::net::TcpListener, port: u16) {
+    let config_path = config::config_path();
+    let cfg = config::load(&config_path);
+    let http = match reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(120))
+        .user_agent(concat!("stock-metadata-studio/", env!("CARGO_PKG_VERSION")))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Gagal menyiapkan HTTP client: {e}");
+            return;
+        }
+    };
+    let state = Arc::new(AppState {
+        config: RwLock::new(cfg),
+        config_path: config_path.clone(),
+        http,
+        ai_slots: Semaphore::new(MAX_INFLIGHT_AI),
+        port,
+    });
+    println!("  Pengaturan: {}", config_path.display());
+    if let Err(e) = axum::serve(listener, build_app(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+            println!("\nServer dihentikan.");
+        })
+        .await
+    {
+        eprintln!("Server berhenti karena kesalahan: {e}");
+    }
+}
+
+fn run_browser_mode() {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("Gagal menyiapkan runtime");
+    rt.block_on(async {
+        let (listener, port) = match bind(SERVER_PORT).await {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let url = format!("http://127.0.0.1:{port}");
+        println!("\n  Stock Metadata Studio v{}", env!("CARGO_PKG_VERSION"));
+        println!("  ➜ {url}");
+        println!("  Tekan Ctrl+C untuk berhenti.\n");
+        open_browser(&url);
+        serve(listener, port).await;
+    });
 }
 
 fn build_app(state: Shared) -> Router {
@@ -327,38 +392,12 @@ fn build_app(state: Shared) -> Router {
         .with_state(state)
 }
 
-#[tokio::main]
-async fn main() {
-    let config_path = config::config_path();
-    let cfg = config::load(&config_path);
-    let http = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120))
-        .user_agent(concat!("stock-metadata-studio/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("Gagal menyiapkan HTTP client");
-
-    let (listener, port) = bind().await;
-    let state = Arc::new(AppState {
-        config: RwLock::new(cfg),
-        config_path: config_path.clone(),
-        http,
-        ai_slots: Semaphore::new(MAX_INFLIGHT_AI),
-        port,
-    });
-
-    let url = format!("http://127.0.0.1:{port}");
-    println!("\n  Stock Metadata Studio v{}", env!("CARGO_PKG_VERSION"));
-    println!("  ➜ {url}");
-    println!("  Pengaturan: {}", config_path.display());
-    println!("  Tekan Ctrl+C untuk berhenti.\n");
-    open_browser(&url);
-
-    axum::serve(listener, build_app(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-            println!("\nServer dihentikan.");
-        })
-        .await
-        .expect("Server berhenti karena terjadi kesalahan.");
+fn main() {
+    // Windows: native app window by default; `--browser` keeps the old server + browser mode.
+    #[cfg(windows)]
+    if !std::env::args().any(|a| a == "--browser" || a == "--server") {
+        desktop::run();
+        return;
+    }
+    run_browser_mode();
 }

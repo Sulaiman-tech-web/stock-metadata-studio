@@ -1,6 +1,6 @@
 [package]
 name = "stock_metadata_studio"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "Local metadata studio for microstock contributors: AI vision (bring your own key) + offline rule engine"
 license = "MIT"
@@ -12,6 +12,15 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "fs", "signal"] }
 # rustls: no OpenSSL dependency, so the Windows build is a single self-contained .exe
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Windows desktop shell (native window via Microsoft Edge WebView2). Not built on Linux/macOS.
+[target.'cfg(windows)'.dependencies]
+wry = "0.53"
+tao = "0.34"
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
+
+[build-dependencies]
+embed-resource = "3"
 
 [profile.release]
 opt-level = 3

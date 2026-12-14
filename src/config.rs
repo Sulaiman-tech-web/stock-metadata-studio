@@ -122,10 +122,33 @@ pub fn mask_key(key: &str) -> String {
     }
 }
 
+const CONFIG_FILE: &str = "stock_metadata_studio.config.json";
+
+/// Windows: %APPDATA%\StockMetadataStudio\ (the install folder may be read-only).
+/// Other OSes: current directory. `SMS_CONFIG` overrides both.
 pub fn config_path() -> PathBuf {
-    std::env::var_os("SMS_CONFIG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("stock_metadata_studio.config.json"))
+    if let Some(p) = std::env::var_os("SMS_CONFIG") {
+        return PathBuf::from(p);
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let dir = PathBuf::from(appdata).join("StockMetadataStudio");
+        let path = dir.join(CONFIG_FILE);
+        if !path.exists() {
+            let _ = std::fs::create_dir_all(&dir);
+            // Migrate a v0.2.x portable config (next to the .exe or in the working dir).
+            let legacy = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|d| d.join(CONFIG_FILE)))
+                .filter(|p| p.exists())
+                .or_else(|| Some(PathBuf::from(CONFIG_FILE)).filter(|p| p.exists()));
+            if let Some(old) = legacy {
+                let _ = std::fs::copy(old, &path);
+            }
+        }
+        return path;
+    }
+    PathBuf::from(CONFIG_FILE)
 }
 
 pub fn load(path: &Path) -> Config {
