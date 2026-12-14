@@ -23,7 +23,7 @@
     .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{background:var(--accentDark)}
     .btn.danger{color:var(--danger)}.btn.sm{padding:5px 9px;font-size:11px;border-radius:8px}.btn.ghost{border-color:transparent;background:transparent}
     .workspace{display:grid;grid-template-columns:minmax(340px,430px) minmax(0,1fr);gap:18px;align-items:start}
-    .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+    .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;overflow:clip}
     .panel-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line);gap:10px}
     .panel-title{font-size:14px;font-weight:750;margin:0;letter-spacing:-.2px}.panel-sub{font-size:11.5px;color:var(--muted);margin:2px 0 0}
     .panel-body{padding:16px 18px}
@@ -41,6 +41,7 @@
     details.opts{border-top:1px solid var(--line);margin-top:14px;padding-top:10px}details.opts summary{cursor:pointer;font-weight:700;font-size:12px;color:#33433a;list-style:none;display:flex;justify-content:space-between}
     details.opts summary:after{content:"▾";color:var(--muted)}details.opts[open] summary:after{content:"▴"}details.opts .inner{padding-top:12px}
     .hint{font-size:11px;color:var(--muted);margin:4px 0 0;line-height:1.5}
+    .runbar{position:sticky;bottom:0;z-index:5;background:var(--surface);margin:14px -18px -16px;padding:12px 18px 14px;border-top:1px solid var(--line);box-shadow:0 -6px 14px rgba(20,40,30,.05)}.runbar .run-row{margin-top:0}
     .run-row{display:flex;gap:8px;margin-top:14px}.run-row .btn{flex:1;padding:10px}
     .progress{height:6px;background:#edf1ee;border-radius:9px;overflow:hidden;margin-top:10px;display:none}.progress.on{display:block}.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
     .notice{display:none;margin-top:10px;padding:9px 11px;border-radius:9px;font-size:12px;line-height:1.5}.notice.show{display:block}
@@ -138,12 +139,14 @@
           </div>
         </details>
 
-        <div class="run-row">
-          <button class="btn primary" id="runBtn" type="button">Generate metadata ↗</button>
-          <button class="btn hidden" id="stopBtn" type="button">■ Stop</button>
+        <div class="runbar">
+          <div class="run-row">
+            <button class="btn primary" id="runBtn" type="button">Generate metadata ↗</button>
+            <button class="btn hidden" id="stopBtn" type="button">■ Stop</button>
+          </div>
+          <div class="progress" id="progress"><i id="progressBar"></i></div>
+          <div class="notice" id="notice" role="status" aria-live="polite"></div>
         </div>
-        <div class="progress" id="progress"><i id="progressBar"></i></div>
-        <div class="notice" id="notice" role="status" aria-live="polite"></div>
       </div>
       <div class="queue-head"><span><b id="qCount">0</b> aset · <b id="qDone">0</b> selesai · <b id="qErr">0</b> gagal</span>
         <span><button class="linkbtn" id="regenAll" type="button">Ulangi semua</button> · <button class="linkbtn" id="clearAll" type="button" style="color:var(--danger)">Hapus semua</button></span></div>
@@ -199,7 +202,7 @@
     </article>
   </section>
 
-  <footer class="footer"><div>Stock Metadata Studio v0.3.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (maks. 1024px) ke penyedia yang Anda pilih memakai API key Anda.</div>
+  <footer class="footer"><div>Stock Metadata Studio v0.3.1 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (maks. 1024px) ke penyedia yang Anda pilih memakai API key Anda.</div>
     <div style="text-align:right">Bukan alat persetujuan resmi platform. Selalu tinjau sebelum submit.<br/><a href="https://helpx.adobe.com/stock/contributor/help/csv-upload.html" target="_blank" rel="noreferrer">Panduan CSV Adobe Stock ↗</a></div></footer>
 </div>
 
@@ -378,7 +381,7 @@ async function addFiles(fileList) {
   const parts = [`${added} aset ditambahkan`];
   if (attached) parts.push(`${attached} pratinjau dipasangkan`);
   if (noPreview) parts.push(`${noPreview} tanpa pratinjau (AI hanya baca nama file/petunjuk)`);
-  notify(parts.join(' · ') + '.', noPreview ? 'info' : 'success');
+  notify(parts.join(' · ') + '. Klik **Generate metadata** untuk mulai.'.replace(/\*\*/g, ''), noPreview ? 'info' : 'success');
 }
 function addTextLines() {
   const lines = $('#textInput').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -433,13 +436,18 @@ async function run(targets) {
   else if (stopRequested) notify(`Dihentikan. ${finished}/${total} diproses.`, 'info');
   else notify(`${total} aset selesai. Tinjau keyword sebelum ekspor.`);
 }
+function updateRunLabel() {
+  if (running) return;
+  const n = items.filter(i => i.status === 'pending' || i.status === 'error').length;
+  $('#runBtn').textContent = n ? `Generate metadata (${n} aset) ↗` : 'Generate metadata ↗';
+}
 function setRunning(on) {
   $('#runBtn').disabled = on; $('#stopBtn').classList.toggle('hidden', !on);
-  $('#runBtn').innerHTML = on ? '<span class="spin"></span> Memproses…' : 'Generate metadata ↗';
+  if (on) $('#runBtn').innerHTML = '<span class="spin"></span> Memproses…'; else updateRunLabel();
 }
 
 // ------------------------------------------------------------------ rendering: queue
-const STATUS = { pending: ['Menunggu', 'b-pending'], working: ['Proses', 'b-working'], done: ['Selesai', 'b-done'], error: ['Gagal', 'b-error'] };
+const STATUS = { pending: ['Belum diproses', 'b-pending'], working: ['Proses', 'b-working'], done: ['Selesai', 'b-done'], error: ['Gagal', 'b-error'] };
 function thumbEl(item, cls = 'thumb') {
   const t = el('div', { class: cls });
   if (item.thumb) t.style.backgroundImage = `url("${item.thumb}")`; else t.textContent = (extOf(item.filename) || 'TXT').toUpperCase();
@@ -456,7 +464,7 @@ function renderQueueItem(item) {
   const old = $(`.qi[data-uid="${item.uid}"]`); if (old) old.replaceWith(queueRow(item));
 }
 function renderQueue() { const q = $('#queue'); q.replaceChildren(...items.map(queueRow)); updateCounts(); }
-function updateCounts() {
+function updateCounts() { updateRunLabel();
   $('#qCount').textContent = items.length; $('#qDone').textContent = items.filter(i => i.status === 'done').length; $('#qErr').textContent = items.filter(i => i.status === 'error').length;
 }
 
