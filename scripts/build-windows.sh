@@ -31,7 +31,7 @@ Jalankan StockMetadataStudio.exe. Aplikasi terbuka di jendelanya sendiri.
 WebView2Loader.dll harus berada di folder yang sama dengan .exe.
 
 Pengaturan & API key : %APPDATA%\\StockMetadataStudio\\
-Data/metadata tersimpan: %LOCALAPPDATA%\\StockMetadataStudio\\
+Workspace, pratinjau & cache: %LOCALAPPDATA%\\StockMetadataStudio\\
 Mode browser (opsional): StockMetadataStudio.exe --browser
 
 Butuh "Microsoft Edge WebView2 Runtime" (sudah ada di Windows 11 dan Windows 10 terbaru).

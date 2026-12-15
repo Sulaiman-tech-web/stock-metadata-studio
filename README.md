@@ -1,22 +1,23 @@
-# Stock Metadata Studio v0.3
+# Stock Metadata Studio v0.4
 
-Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengekspornya ke **CSV upload massal Adobe Stock, Freepik, dan Vecteezy**.
+Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengirimnya ke portal lewat **CSV upload massal** atau **metadata yang ditulis langsung ke file** (IPTC/XMP).
 
-- **Mode AI Vision:** AI melihat pratinjau gambar. Pilih Google Gemini, OpenAI, atau Anthropic Claude dengan API key Anda sendiri.
-- **Mode Lokal:** offline dan gratis, memakai kamus ±50 topik (EN/ID). Mode ini tidak melihat gambar.
-- Drag & drop banyak file sekaligus: JPG/PNG/WEBP, SVG, video MP4/MOV (frame diambil otomatis), dan EPS/AI yang dipasangkan dengan JPG pratinjau bernama sama.
-- Editor keyword: drag untuk mengurutkan, × untuk menghapus, tempel daftar keyword sekaligus.
-- Keyword merek dagang (Nike, Disney, iPhone, dll.) otomatis dibuang. Duplikat dan variasi kapitalisasi dirapikan.
-- Hasil tersimpan otomatis, jadi tidak hilang saat aplikasi ditutup.
-- **Aplikasi desktop Windows** (jendela sendiri, ikon, installer, Start Menu) — tidak perlu membuka browser.
+- **8 platform:** Adobe Stock, Shutterstock, Freepik, Vecteezy, Dreamstime, 123RF, Pond5 (CSV) dan iStock/Getty ESP (lewat metadata di file). Ada **template CSV kustom** untuk platform lain atau saat format portal berubah.
+- **Mode Folder:** buka folder aset, lalu app membaca file langsung dari disk. EPS/AI otomatis dipasangkan dengan JPG pratinjau bernama sama. Metadata yang sudah ada di file bisa dipakai ulang tanpa memanggil AI.
+- **Tulis ke file:** judul, deskripsi, dan keyword ditulis sebagai IPTC + XMP ke JPG/PNG asli. Data gambar, EXIF, hak cipta, dan profil warna tidak diubah; hasilnya diverifikasi dulu sebelum file diganti.
+- **Cek kualitas per platform:** skor 0–100 per aset (batas judul/keyword, merek dagang, keyword spam, bentuk tunggal/jamak ganda, kata judul yang belum ada di keyword) ditambah deteksi **judul kembar, keyword ≥80% sama, dan gambar yang sangat mirip** (risiko ditolak sebagai *similar content*).
+- **Batch besar & hemat:** ribuan aset tersimpan di disk (bukan localStorage), pratinjau tidak hilang saat app ditutup, gambar ke AI 768 px (token gambar Gemini ~4× lebih sedikit dibanding 1024 px), **token nyata dari respons API** + estimasi biaya, dan paralel otomatis turun saat kena rate limit.
+- **Edit massal & preset:** tambah/hapus keyword, set kategori atau petunjuk untuk aset yang sedang tampil; simpan pengaturan per niche sebagai preset.
+- **Mode AI Vision** (Gemini, OpenAI, Claude dengan API key Anda sendiri) atau **Mode Lokal** (offline, gratis, tidak melihat gambar).
+- **Aplikasi desktop Windows** (jendela sendiri, installer, Start Menu).
 
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
 Unduh dari halaman Releases / folder `dist`:
 
-- **`StockMetadataStudio-Setup-0.3.1.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.3.1.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.4.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.4.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 
@@ -26,7 +27,9 @@ Lokasi data:
 | Data | Lokasi |
 |---|---|
 | Pengaturan & API key | `%APPDATA%\StockMetadataStudio\stock_metadata_studio.config.json` (config lama di folder EXE dipindah otomatis) |
-| Hasil metadata & cache WebView | `%LOCALAPPDATA%\StockMetadataStudio\WebView2` |
+| Workspace (aset, metadata, preset) | `%LOCALAPPDATA%\StockMetadataStudio\workspace.json` |
+| Cache pratinjau & thumbnail | `%LOCALAPPDATA%\StockMetadataStudio\previews`, `thumbs` (dibersihkan otomatis untuk aset yang dihapus) |
+| Cache WebView | `%LOCALAPPDATA%\StockMetadataStudio\WebView2` |
 
 Mode browser lama tetap ada: `StockMetadataStudio.exe --browser` (membuka `http://127.0.0.1:3000` di browser default).
 
@@ -40,35 +43,60 @@ cargo run --release
 
 ## Alur kerja
 
-1. **Pengaturan AI** (ikon ⚙): pilih penyedia, tempel API key, lalu tekan **Tes koneksi**.
+1. **Pengaturan AI** (ikon ⚙): pilih penyedia, tempel API key, lalu tekan **Tes koneksi**. Opsional: isi harga model (USD per 1 juta token) supaya biaya tampil dalam $.
    - Gemini: https://aistudio.google.com/apikey (ada kuota gratis)
    - OpenAI: https://platform.openai.com/api-keys
    - Claude: https://console.anthropic.com/settings/keys
-2. Seret file ke panel kiri. Untuk vektor, sertakan `nama.eps` **dan** `nama.jpg`.
-3. Atur bahasa, jumlah keyword, keyword wajib (misalnya nama lokasi), dan tandai jika aset dibuat dengan AI.
-4. Tekan **Generate metadata**. Proses berjalan paralel (default 3) dengan retry otomatis saat kena rate limit.
-5. Tinjau tiap aset. Isi **Petunjuk** untuk fakta yang tidak terlihat (lokasi, spesies, nama acara), lalu tekan **↻ Ulangi**.
-6. Pilih format, lalu **Unduh CSV** dan upload ke portal kontributor.
+2. Tambah aset:
+   - **Folder** (disarankan): ketik path folder atau klik **Pilih…**, lalu **Pindai folder**. Centang *Pakai metadata yang sudah ada di file* agar aset yang sudah bermetadata tidak diproses ulang.
+   - **File:** seret file ke panel kiri. Untuk vektor, sertakan `nama.eps` **dan** `nama.jpg`.
+   - **Teks:** satu deskripsi per baris.
+3. Atur bahasa, jumlah keyword, keyword wajib, dan petunjuk default (misalnya lokasi). Simpan sebagai **preset** bila sering dipakai.
+4. Tekan **Generate metadata**. Panel kiri menampilkan perkiraan token/biaya. Proses berjalan paralel dan otomatis melambat saat kena rate limit.
+5. Pilih **platform tujuan** di panel kanan. Skor kualitas per aset muncul di antrean; filter **Perlu dicek** menampilkan aset dengan skor < 80. Perbaiki lewat editor atau **Edit massal**.
+6. Kirim ke portal:
+   - **↓ Unduh CSV** untuk platform yang dipilih, atau
+   - **✎ Tulis ke file** (Mode Folder, JPG/PNG): upload file langsung; Adobe Stock, Shutterstock, iStock, dan Dreamstime membaca judul & keyword dari file. EPS/AI/SVG/video tetap memakai CSV.
 
 ## Format CSV
 
 | Format | Kolom | Catatan |
 |---|---|---|
 | Adobe Stock | `Filename,Title,Keywords,Category,Releases` | Category berupa ID angka 1–21. Tanpa BOM. |
+| Shutterstock | `Filename,Description,Keywords,Categories,Editorial,Mature content,illustration` | Description = judul. Kategori dipetakan dari kategori Adobe; `illustration=yes` untuk vector/ilustrasi/3D. |
 | Freepik | `Filename;Title;Keywords;Prompt;Model` | Pemisah titik koma. Prompt/Model untuk konten AI; prompt kosong diisi dari deskripsi. |
 | Vecteezy | `Filename,Title,Description,Keywords,License` | License `pro`/`free`. |
+| Dreamstime | `Filename,Image Name,Description,Category 1–3,keywords,Free,W-EL,P-EL,SR-EL,SR-Price,Editorial,MR doc Ids,Pr Docs` | Kategori Dreamstime diisi di portal. Lisensi default: Free=0, W-EL=1, P-EL=1, SR-EL=0. |
+| 123RF | `oldfilename,123rf_filename,description,keywords,country` | description = judul. |
+| Pond5 | `originalfilename,title,description,keywords,location,price` | Harga kosong = default akun. |
+| iStock/Getty | — | Tanpa CSV: pakai **Tulis ke file**. |
 | Semua kolom | Filename, Title, Description, Keywords, jumlah, kategori | Untuk Excel (dengan BOM, aman dari formula injection). |
+| Kustom | Anda tentukan: `Header = {token}` per baris | Token: `{filename} {title} {description} {description_or_title} {keywords} {keywords_space} {keywords_semicolon} {keyword_count} {category_id} {category} {shutterstock_category} {kind} {releases} {prompt} {model}`. |
 
-**Filename harus sama persis dengan file yang diupload.** Format template platform bisa berubah, jadi cocokkan dengan contoh CSV terbaru di portal kontributor sebelum upload massal pertama.
+**Filename harus sama persis dengan file yang diupload.** Template platform bisa berubah, dan batas judul/keyword di app adalah nilai konservatif dari panduan portal (Des 2026). Cocokkan dengan contoh CSV terbaru di portal kontributor sebelum upload massal pertama; jika format berubah, pakai template kustom.
+
+## Metadata di file (IPTC/XMP)
+
+| Field | XMP | IPTC-IIM |
+|---|---|---|
+| Judul | `dc:title`, `photoshop:Headline` | 2:105 Headline (penuh), 2:05 Object Name (maks. 64 byte) |
+| Deskripsi (atau judul jika kosong) | `dc:description` | 2:120 Caption |
+| Keyword | `dc:subject` | 2:25 Keywords (UTF-8, 1:90) |
+
+- JPG: segmen XMP (APP1) dan IPTC (APP13) diganti; EXIF, ICC, dan data gambar disalin byte-per-byte. PNG: chunk iTXt `XML:com.adobe.xmp`.
+- XMP lama digabung, bukan dibuang: hanya 4 field di atas yang diganti (creator, rights, data Lightroom tetap ada). Dataset IPTC lain (mis. By-line, Copyright) juga dipertahankan.
+- File ditulis atomik (temp + rename) setelah hasilnya dibaca ulang dan diverifikasi. Penulisan dibatalkan jika file berubah di disk saat diproses.
 
 ## Biaya & privasi
 
-- Mode AI mengirim pratinjau JPEG (maks. 1024 px) + prompt ke penyedia yang Anda pilih. Biaya ditagih oleh penyedia itu ke akun Anda.
+- Mode AI mengirim pratinjau JPEG (768 px *hemat* atau 1024 px *detail*, atur di Pengaturan) + prompt ke penyedia yang Anda pilih. Biaya ditagih oleh penyedia itu ke akun Anda.
+- Token dihitung dari respons API (termasuk percobaan ulang), per aset dan total di bilah atas. Harga per model Anda isi sendiri karena harga penyedia sering berubah; estimasi biaya batch memakai rata-rata token aset yang sudah selesai.
 - Model Gemini yang tersedia: `gemini-4-hydrogen` (terbaru), `gemini-4-carbon`/`gemini-4-neon` (penalaran berat), `gemini-3.8-flash` (**default**), `gemini-3.6-flash`, `gemini-3.5-flash-lite` (paling murah). Tombol **↻ Ambil daftar terbaru dari API** di Pengaturan AI menampilkan semua model ≥ 3.5 yang aktif di akun Anda, termasuk rilis setelah aplikasi ini dibuat. Gemini 1.x/2.x sudah dihentikan Google; config lama yang memakainya otomatis dipindah ke default.
 - Untuk batch ratusan file, pakai model murah: `gemini-3.5-flash-lite`, `gpt-4.1-mini`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-5` (paling akurat, lebih mahal).
 - API key disimpan di file config lokal (Windows: `%APPDATA%\StockMetadataStudio\`; macOS/Linux: folder kerja, izin 0600) dan tidak pernah dikirim balik ke browser. **Jangan bagikan file ini.**
 - Alternatif lewat environment variable: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`.
 - Server hanya menerima koneksi dari `127.0.0.1`/`localhost` dan menolak request dari situs lain (proteksi DNS rebinding/CSRF).
+- Mode Folder hanya membaca/menulis file yang ditemukan saat pemindaian (dirujuk lewat ID, bukan path dari browser). Hanya JPG/PNG yang pernah ditulis.
 
 ## Konfigurasi lanjutan (environment variable)
 
@@ -77,13 +105,14 @@ cargo run --release
 | `PORT` | Port awal (default 3000 mode browser, 47821 aplikasi desktop; otomatis mencoba +1 s/d +9) |
 | `NO_BROWSER=1` | Tidak membuka browser otomatis |
 | `SMS_CONFIG` | Lokasi file pengaturan |
+| `SMS_DATA_DIR` | Lokasi workspace & cache pratinjau (default: `%LOCALAPPDATA%\StockMetadataStudio`, atau `./sms-data` di macOS/Linux) |
 | `SMS_OPENAI_BASE_URL` | Endpoint yang kompatibel dengan OpenAI (OpenRouter, LM Studio, Ollama: `http://localhost:11434/v1`) |
 | `SMS_GEMINI_BASE_URL`, `SMS_ANTHROPIC_BASE_URL` | Override endpoint (proxy/testing) |
 
 ## Pengembangan
 
 ```bash
-cargo test                       # 23 unit test: sanitizer, mesin lokal, parser AI, CSV
+cargo test                       # 50 unit test: sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)
@@ -91,14 +120,19 @@ scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ 
 
 Struktur:
 ```
-src/main.rs          HTTP server (Axum), routing, host guard, settings API
+src/main.rs          HTTP server (Axum), routing, host guard, settings/workspace/folder/embed API
 src/desktop.rs       Jendela desktop Windows (tao + WebView2), single-instance
-src/ai.rs            Gemini / OpenAI / Claude: prompt, retry+backoff, parsing JSON
+src/ai.rs            Gemini / OpenAI / Claude: prompt, retry+backoff, parsing JSON, token usage
 src/local_engine.rs  Mesin offline berbasis kamus topik
 src/models.rs        Kategori Adobe, opsi, sanitizer (limit, dedup, trademark)
-src/export.rs        Penulis CSV per platform
+src/platforms.rs     Batas & catatan per platform (satu tabel untuk CSV, QC, dan UI)
+src/export.rs        Penulis CSV per platform + template kustom
+src/quality.rs       Aturan kualitas per aset + deteksi duplikat (judul, keyword, dHash)
+src/embed.rs         Baca/tulis IPTC-IIM + XMP di JPEG/PNG (merge, verifikasi, atomic)
+src/library.rs       Pemindaian folder, registri uid→file, cache pratinjau/thumbnail, dHash
+src/storage.rs       Folder data, atomic write, workspace.json
 src/config.rs        Penyimpanan pengaturan (atomic write)
-web/index.html       UI (vanilla JS, di-embed ke binary)
+web/                 UI (index.html, app.js, style.css — vanilla JS, di-embed ke binary)
 assets/              Ikon & resource Windows (versi, ikon EXE)
 installer/           Skrip installer NSIS
 ```
@@ -106,7 +140,9 @@ installer/           Skrip installer NSIS
 ## Batasan
 
 - AI bisa salah. Tinjau setiap judul dan keyword sebelum submit; akurasi metadata adalah tanggung jawab kontributor.
-- EPS/AI tanpa JPG pratinjau hanya dianalisis dari nama file/petunjuk.
-- Hasil dari versi browser lama (v0.2) tidak otomatis pindah ke aplikasi desktop karena penyimpanannya terpisah; ekspor CSV dulu sebelum beralih. API key ikut pindah.
-- Pratinjau gambar tidak disimpan saat aplikasi ditutup. Metadata tetap tersimpan, tapi untuk analisis ulang dengan gambar, seret file lagi.
+- EPS/AI tanpa JPG pratinjau hanya dianalisis dari nama file/petunjuk. Metadata tidak ditulis ke EPS/AI/SVG/video (pakai CSV).
+- Hasil v0.3 di aplikasi yang sama dipindahkan otomatis ke penyimpanan baru saat pertama dibuka (metadata saja; pratinjau lama memang tidak pernah disimpan).
+- Aset dari drag & drop tidak bisa diberi metadata ke file karena browser tidak memberi lokasi file aslinya; pakai Mode Folder.
+- Deteksi gambar mirip memakai dHash pratinjau: andal untuk salinan/varian ukuran yang hampir identik, bukan untuk "komposisi mirip".
+- Cek duplikat antar-aset dilewati jika lebih dari 5.000 aset bermetadata (kompleksitas O(n²)); aturan per aset tetap berjalan.
 - Bukan alat resmi Adobe/Freepik/Vecteezy dan tidak menjamin aset diterima.

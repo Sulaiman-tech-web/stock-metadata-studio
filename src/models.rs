@@ -93,6 +93,20 @@ impl Options {
     }
 }
 
+/// Tokens billed by the provider for one asset (all attempts, including retries).
+#[derive(Debug, Serialize, Clone, Copy, Default, PartialEq)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+impl Usage {
+    pub fn add(&mut self, other: Usage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+    }
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct Metadata {
     pub title: String,
@@ -104,6 +118,7 @@ pub struct Metadata {
     pub engine: String,
     pub model: String,
     pub warnings: Vec<String>,
+    pub usage: Usage,
 }
 
 /// Brand / trademark terms that commonly cause stock rejections. Deliberately excludes
@@ -269,6 +284,7 @@ pub fn sanitize(
         engine: engine.to_string(),
         model: model.to_string(),
         warnings,
+        usage: Usage::default(),
     }
 }
 
