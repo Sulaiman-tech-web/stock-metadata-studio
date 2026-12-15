@@ -11,6 +11,14 @@ pub struct ProviderCfg {
     pub model: String,
 }
 
+/// User-entered price in USD per 1 million tokens. Prices change too often to hard-code.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -21,6 +29,11 @@ pub struct Config {
     pub anthropic: ProviderCfg,
     /// Parallel AI requests from the UI (1..=6).
     pub concurrency: usize,
+    /// Long side of the image sent to the AI: 768 ("hemat") or 1024 ("detail").
+    /// Gemini bills 258 tokens per 768 px tile, so 768 px costs ~4x fewer image tokens than 1024.
+    pub preview_px: u32,
+    /// Model id → price per 1M tokens.
+    pub prices: std::collections::BTreeMap<String, Price>,
 }
 
 /// Gemini 3.8 Flash: GA, vision, stable pricing — a good default for batch metadata.
@@ -36,6 +49,8 @@ impl Default for Config {
             openai: ProviderCfg { api_key: String::new(), model: DEFAULT_OPENAI_MODEL.into() },
             anthropic: ProviderCfg { api_key: String::new(), model: DEFAULT_ANTHROPIC_MODEL.into() },
             concurrency: 3,
+            preview_px: 768,
+            prices: Default::default(),
         }
     }
 }
@@ -61,6 +76,10 @@ impl Config {
             self.gemini.model = DEFAULT_GEMINI_MODEL.into();
         }
         self.concurrency = self.concurrency.clamp(1, 6);
+        self.preview_px = if self.preview_px >= 1024 { 1024 } else { 768 };
+        self.prices.retain(|model, p| {
+            !model.trim().is_empty() && model.len() <= 128 && p.input.is_finite() && p.output.is_finite() && p.input >= 0.0 && p.output >= 0.0 && (p.input > 0.0 || p.output > 0.0)
+        });
         self
     }
 
@@ -204,5 +223,17 @@ mod tests {
         let cfg = Config { provider: "x".into(), concurrency: 99, ..Default::default() }.normalized();
         assert_eq!(cfg.provider, "gemini");
         assert_eq!(cfg.concurrency, 6);
+        assert_eq!(cfg.preview_px, 768);
+    }
+
+    #[test]
+    fn prices_are_validated() {
+        let mut cfg = Config::default();
+        cfg.prices.insert("m1".into(), Price { input: 0.1, output: 0.4 });
+        cfg.prices.insert("m2".into(), Price { input: -1.0, output: 1.0 });
+        cfg.prices.insert("m3".into(), Price { input: f64::NAN, output: 1.0 });
+        cfg.prices.insert("m4".into(), Price::default());
+        let cfg = cfg.normalized();
+        assert_eq!(cfg.prices.keys().collect::<Vec<_>>(), vec!["m1"]);
     }
 }

@@ -2,7 +2,7 @@
 //! must return JSON {title, description, keywords[], category_id}. Output is always passed
 //! through `models::sanitize`, so a misbehaving model cannot break platform limits.
 
-use crate::models::{sanitize, Metadata, Options, ADOBE_CATEGORIES};
+use crate::models::{sanitize, Metadata, Options, Usage, ADOBE_CATEGORIES};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -241,7 +241,12 @@ fn base_url(provider: &str) -> String {
     std::env::var(var).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string()).trim_end_matches('/').to_string()
 }
 
-async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+/// Read a u64 at a JSON pointer, 0 if absent.
+fn tokens(v: &Value, ptr: &str) -> u64 {
+    v.pointer(ptr).and_then(Value::as_u64).unwrap_or(0)
+}
+
+async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
     let mut parts = Vec::new();
     if let Some(img) = &job.image {
         parts.push(json!({ "inline_data": { "mime_type": img.mime, "data": img.data_b64 } }));
@@ -258,6 +263,11 @@ async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
         job.model.trim()
     );
     let v = send_json(client.post(url).header("x-goog-api-key", job.api_key).json(&body), "Gemini").await?;
+    // Thinking tokens are billed as output.
+    let usage = Usage {
+        input_tokens: tokens(&v, "/usageMetadata/promptTokenCount"),
+        output_tokens: tokens(&v, "/usageMetadata/candidatesTokenCount") + tokens(&v, "/usageMetadata/thoughtsTokenCount"),
+    };
     if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
         return Err(AiError::fatal(format!("Gemini menolak konten ({reason}).")));
     }
@@ -270,7 +280,7 @@ async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
         let reason = v.pointer("/candidates/0/finishReason").and_then(Value::as_str).unwrap_or("kosong");
         return Err(AiError::new(None, format!("Gemini tidak mengembalikan teks (finishReason: {reason}).")));
     }
-    Ok(text)
+    Ok((text, usage))
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -332,7 +342,7 @@ pub async fn list_gemini_models(client: &reqwest::Client, api_key: &str) -> Resu
     Ok(out)
 }
 
-async fn call_openai(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+async fn call_openai(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
     let mut content = vec![json!({ "type": "text", "text": prompt })];
     if let Some(img) = &job.image {
         content.push(json!({
@@ -353,9 +363,10 @@ async fn call_openai(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
     if let Some(refusal) = v.pointer("/choices/0/message/refusal").and_then(Value::as_str) {
         return Err(AiError::fatal(format!("OpenAI menolak: {refusal}")));
     }
+    let usage = Usage { input_tokens: tokens(&v, "/usage/prompt_tokens"), output_tokens: tokens(&v, "/usage/completion_tokens") };
     v.pointer("/choices/0/message/content")
         .and_then(Value::as_str)
-        .map(str::to_string)
+        .map(|t| (t.to_string(), usage))
         .ok_or_else(|| AiError::new(None, "OpenAI tidak mengembalikan teks."))
 }
 
@@ -364,7 +375,7 @@ fn anthropic_supports_fallbacks(model: &str) -> bool {
     ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"].contains(&model)
 }
 
-async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
     let model = job.model.trim();
     let mut content = Vec::new();
     if let Some(img) = &job.image {
@@ -390,6 +401,10 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
         req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
     }
     let v = send_json(req.json(&body), "Claude").await?;
+    let usage = Usage {
+        input_tokens: tokens(&v, "/usage/input_tokens") + tokens(&v, "/usage/cache_read_input_tokens") + tokens(&v, "/usage/cache_creation_input_tokens"),
+        output_tokens: tokens(&v, "/usage/output_tokens"),
+    };
     match v.get("stop_reason").and_then(Value::as_str) {
         Some("refusal") => {
             let why = v.pointer("/stop_details/explanation").and_then(Value::as_str).unwrap_or("");
@@ -412,10 +427,10 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
     if text.is_empty() {
         return Err(AiError::new(None, "Claude tidak mengembalikan teks."));
     }
-    Ok(text)
+    Ok((text, usage))
 }
 
-async fn call_once(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+async fn call_once(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
     match job.provider {
         "openai" => call_openai(client, job, prompt).await,
         "anthropic" => call_anthropic(client, job, prompt).await,
@@ -433,10 +448,15 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
     }
     let prompt = build_prompt(job);
     let mut attempt = 0u32;
+    // Every attempt that reached the model is billed, including ones whose JSON was unusable.
+    let mut spent = Usage::default();
     loop {
         attempt += 1;
         let result = match call_once(client, job, &prompt).await {
-            Ok(text) => parse_draft(&text),
+            Ok((text, usage)) => {
+                spent.add(usage);
+                parse_draft(&text)
+            }
             Err(e) => Err(e),
         };
         match result {
@@ -449,7 +469,9 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
                         "AI used text only (no image). Check accuracy.".to_string()
                     });
                 }
-                return Ok(sanitize(&title, &description, keywords, category, job.options, job.provider, job.model, warnings));
+                let mut meta = sanitize(&title, &description, keywords, category, job.options, job.provider, job.model, warnings);
+                meta.usage = spent;
+                return Ok(meta);
             }
             Err(err) if err.retryable && attempt < 3 => {
                 let backoff = err.retry_after.unwrap_or(Duration::from_millis(1500 * 2u64.pow(attempt - 1)));
