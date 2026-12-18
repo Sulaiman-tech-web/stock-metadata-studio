@@ -75,6 +75,9 @@ static TOPICS: &[Topic] = &[
     topic!(8, ["pattern", "pola", "seamless", "mulus", "texture", "tekstur", "background", "latar", "wallpaper", "abstract", "abstrak", "gradient", "gradasi", "geometric", "geometris", "frame", "bingkai", "border", "banner", "template", "mockup", "logo", "badge", "label", "sticker", "stiker", "clipart", "element", "elemen", "set", "collection", "koleksi", "bundle", "doodle", "silhouette", "siluet", "font", "alphabet", "alfabet", "typography", "tipografi"], ["graphic", "design element", "decorative", "background", "creative", "modern", "artwork", "template", "graphic resource", "trendy"], ["grafis", "elemen desain", "dekoratif", "latar belakang", "kreatif", "modern", "karya seni", "templat", "sumber grafis", "trendi"]),
 ];
 
+/// Punctuation that ends a clause of a subject/hint.
+const CLAUSE_SEPARATORS: [char; 7] = [',', ';', ':', '|', '(', ')', '&'];
+
 fn matches(subject_norm: &str, trigger: &str) -> bool {
     let padded = format!(" {subject_norm} ");
     let t = norm(trigger);
@@ -301,7 +304,7 @@ pub fn generate(hint: &str, filename: &str, options: &Options) -> Metadata {
     if subject_known {
         // Phrases never span punctuation: "no filename line, mountain lake" must not yield
         // "line mountain". Each clause is tokenised on its own.
-        for clause in kw_subject.split([',', ';', ':', '|', '(', ')', '&']) {
+        for clause in kw_subject.split(CLAUSE_SEPARATORS) {
             let tokens: Vec<String> = norm(clause).split_whitespace().map(String::from).collect();
             // A short, fully meaningful clause is itself a good long-tail phrase ("red rose bouquet").
             if tokens.len() == 3 && tokens.windows(2).all(|p| meaningful_pair(&p[0], &p[1], id)) {
@@ -320,14 +323,27 @@ pub fn generate(hint: &str, filename: &str, options: &Options) -> Metadata {
     }
     keywords.extend(content.iter().map(|w| w.to_string()));
 
-    let mut category = 0u8;
-    for topic in TOPICS {
-        if topic.triggers.iter().any(|t| matches(&kw_norm, t)) {
-            if category == 0 {
-                category = topic.category;
-            }
-            keywords.extend((if id { topic.id } else { topic.en }).iter().map(|s| s.to_string()));
-        }
+    // Topic expansion comes only from the main subject — the first clause, before any
+    // punctuation ("running shoes on wooden floor" in "…, smartphone nearby"). A side noun
+    // in a later clause still appears as its own keyword but does not drag in a whole topic
+    // (otherwise "smartphone" adds software/data/network to a photo of shoes).
+    // If the main clause matches no topic, fall back to the whole subject so assets named
+    // like "studio shot, red rose" still get supporting keywords.
+    let main_norm = kw_subject
+        .split(CLAUSE_SEPARATORS)
+        .map(norm)
+        .find(|c| !c.is_empty())
+        .unwrap_or_default();
+    let topic_hits = |scope: &str| -> Vec<&'static Topic> {
+        TOPICS.iter().filter(|t| t.triggers.iter().any(|tr| matches(scope, tr))).collect()
+    };
+    let mut hits = topic_hits(&main_norm);
+    if hits.is_empty() {
+        hits = topic_hits(&kw_norm);
+    }
+    let mut category = hits.first().map_or(0, |t| t.category);
+    for topic in hits {
+        keywords.extend((if id { topic.id } else { topic.en }).iter().map(|s| s.to_string()));
     }
     if category == 0 {
         category = match asset {
@@ -458,8 +474,18 @@ mod tests {
         assert!(!m.keywords.iter().any(|k| k == "nearby"), "{:?}", m.keywords);
         assert!(m.keywords.iter().any(|k| k == "running shoes"), "{:?}", m.keywords);
         assert!(m.keywords.iter().any(|k| k == "wooden floor"), "{:?}", m.keywords);
+        // A side noun in a later clause keeps its keyword but not its whole topic.
+        assert!(!m.keywords.iter().any(|k| k == "software" || k == "data"), "{:?}", m.keywords);
+        assert_eq!(m.category_id, 12);
         // Shoes are fashion, not beauty/cosmetics.
         assert!(!m.keywords.iter().any(|k| k == "beauty" || k == "cosmetics"), "{:?}", m.keywords);
+    }
+
+    #[test]
+    fn topic_falls_back_to_whole_subject_when_main_clause_is_unknown() {
+        let m = generate("studio shot, red rose", "", &en("photo"));
+        assert_eq!(m.category_id, 14, "{:?}", m.keywords);
+        assert!(m.keywords.iter().any(|k| k == "floral"), "{:?}", m.keywords);
     }
 
     #[test]
