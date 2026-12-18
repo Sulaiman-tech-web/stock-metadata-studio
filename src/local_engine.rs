@@ -1,7 +1,10 @@
 //! Offline, rule-based metadata engine. Used when no API key is configured or the user
 //! explicitly picks "Local". It never sees pixels: quality depends on the hint/filename.
 
-use crate::models::{norm, sanitize, Metadata, Options};
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use crate::models::{norm, sanitize, strip_trademarks, Metadata, Options};
 
 /// One topic in the local dictionary. `triggers` are matched as whole words/phrases
 /// (simple plural "s"/"es" tolerated) against the normalised subject.
@@ -48,7 +51,8 @@ static TOPICS: &[Topic] = &[
     topic!(4, ["coffee", "kopi", "tea", "teh", "juice", "jus", "drink", "minuman", "cocktail", "beer", "wine", "smoothie", "latte", "cappuccino"], ["drink", "beverage", "refreshment", "cup", "glass", "cafe", "fresh", "hot drink", "cold drink"], ["minuman", "segar", "cangkir", "gelas", "kafe", "minuman panas", "minuman dingin"]),
     topic!(7, ["food", "makanan", "meal", "dish", "hidangan", "cake", "kue", "bread", "roti", "fruit", "buah", "vegetable", "sayur", "pizza", "burger", "rice", "nasi", "noodle", "mie", "dessert", "salad", "breakfast", "sarapan"], ["food", "meal", "delicious", "tasty", "cuisine", "fresh", "healthy eating", "cooking", "gourmet", "nutrition"], ["makanan", "hidangan", "lezat", "enak", "kuliner", "segar", "makan sehat", "memasak", "gizi"]),
     topic!(13, ["woman", "man", "people", "person", "girl", "boy", "child", "kid", "family", "wanita", "pria", "orang", "anak", "keluarga", "perempuan", "laki laki", "portrait", "potret", "couple", "pasangan", "senior", "lansia"], ["people", "person", "lifestyle", "portrait", "human", "adult", "happy", "real people", "authentic", "casual"], ["orang", "manusia", "gaya hidup", "potret", "dewasa", "bahagia", "autentik", "santai"]),
-    topic!(12, ["fashion", "clothes", "clothing", "dress", "shoes", "pakaian", "baju", "sepatu", "beauty", "kecantikan", "makeup", "cosmetic", "kosmetik", "skincare"], ["fashion", "style", "beauty", "clothing", "trendy", "elegant", "apparel", "accessories", "cosmetics", "self care"], ["fesyen", "gaya", "kecantikan", "pakaian", "trendi", "elegan", "aksesori", "kosmetik", "perawatan diri"]),
+    topic!(12, ["fashion", "clothes", "clothing", "dress", "shoes", "sneakers", "pakaian", "baju", "sepatu"], ["fashion", "style", "clothing", "trendy", "elegant", "apparel", "accessories", "outfit", "footwear"], ["fesyen", "gaya", "pakaian", "trendi", "elegan", "aksesori", "busana", "alas kaki"]),
+    topic!(12, ["beauty", "kecantikan", "makeup", "cosmetic", "kosmetik", "skincare", "lipstick", "lipstik"], ["beauty", "cosmetics", "makeup", "skincare", "self care", "glamour", "spa", "personal care"], ["kecantikan", "kosmetik", "riasan", "perawatan kulit", "perawatan diri", "glamor"]),
     topic!(12, ["health", "medical", "doctor", "hospital", "kesehatan", "medis", "dokter", "rumah sakit", "medicine", "obat", "nurse", "perawat", "wellness"], ["healthcare", "medical", "health", "medicine", "hospital", "doctor", "wellness", "care", "clinic", "treatment"], ["kesehatan", "medis", "obat", "rumah sakit", "dokter", "perawatan", "klinik", "pengobatan"]),
     topic!(18, ["sport", "sports", "olahraga", "football", "soccer", "sepak bola", "basketball", "basket", "tennis", "running", "lari", "gym", "fitness", "yoga", "cycling", "bersepeda", "swimming", "renang", "badminton", "bulu tangkis"], ["sport", "fitness", "exercise", "training", "active", "athlete", "healthy lifestyle", "workout", "competition", "energy"], ["olahraga", "kebugaran", "latihan", "aktif", "atlet", "gaya hidup sehat", "kompetisi", "energi"]),
     topic!(19, ["technology", "teknologi", "computer", "komputer", "laptop", "smartphone", "phone", "ponsel", "digital", "internet", "network", "jaringan", "software", "code", "coding", "kode", "ai", "artificial intelligence", "kecerdasan buatan", "robot", "cyber", "server", "cloud computing", "blockchain", "crypto"], ["technology", "digital", "innovation", "computer", "internet", "network", "futuristic", "software", "data", "connection"], ["teknologi", "digital", "inovasi", "komputer", "internet", "jaringan", "futuristik", "perangkat lunak", "data", "koneksi"]),
@@ -108,9 +112,65 @@ pub fn clean_subject(raw: &str) -> String {
 }
 
 fn stop_word(word: &str, id: bool) -> bool {
-    const EN: &[&str] = &["a", "an", "the", "and", "or", "with", "on", "in", "at", "of", "for", "from", "by", "to", "is", "are", "this", "that", "isolated", "image", "illustration", "vector", "photo", "stock", "design", "beautiful", "cute", "simple", "very", "some", "its", "his", "her", "their"];
-    const ID: &[&str] = &["dan", "atau", "dengan", "di", "ke", "dari", "yang", "untuk", "pada", "dalam", "sebuah", "seorang", "gambar", "ilustrasi", "vektor", "foto", "desain", "indah", "lucu", "sederhana", "ini", "itu", "sangat", "para"];
+    const EN: &[&str] = &["a", "an", "the", "and", "or", "with", "without", "on", "in", "at", "of", "for", "from", "by", "to", "into", "onto", "is", "are", "be", "it", "as", "this", "that", "no", "not", "near", "nearby", "over", "under", "above", "below", "behind", "between", "next", "around", "through", "against", "during", "while", "up", "down", "out", "off", "isolated", "image", "illustration", "vector", "photo", "stock", "design", "beautiful", "cute", "simple", "very", "some", "many", "few", "its", "his", "her", "their"];
+    const ID: &[&str] = &["dan", "atau", "dengan", "tanpa", "di", "ke", "dari", "yang", "untuk", "pada", "dalam", "oleh", "dekat", "antara", "sambil", "saat", "sedang", "akan", "juga", "tidak", "bukan", "sebuah", "seorang", "gambar", "ilustrasi", "vektor", "foto", "desain", "indah", "lucu", "sederhana", "ini", "itu", "sangat", "para"];
     if id { ID.contains(&word) } else { EN.contains(&word) }
+}
+
+/// Words that describe rather than name: colours, materials, common adjectives. In English
+/// they precede the noun ("pink flower"), in Indonesian they follow it ("bunga merah").
+fn modifier(word: &str, id: bool) -> bool {
+    const EN: &[&str] = &["red", "orange", "yellow", "green", "blue", "purple", "violet", "pink", "brown", "black", "white", "gray", "grey", "gold", "golden", "silver", "beige", "turquoise", "colorful", "colourful", "pastel", "dark", "light", "bright", "neon", "wooden", "wood", "metal", "metallic", "glass", "plastic", "paper", "stone", "concrete", "leather", "cotton", "ceramic", "fresh", "old", "new", "modern", "vintage", "retro", "small", "big", "large", "tiny", "little", "young", "happy", "abstract", "wild", "organic", "minimal", "minimalist", "flat", "cartoon", "hot", "cold", "frozen", "empty", "traditional", "aerial", "night", "summer", "winter", "spring", "autumn"];
+    const ID: &[&str] = &["merah", "oranye", "jingga", "kuning", "hijau", "biru", "ungu", "pink", "coklat", "cokelat", "hitam", "putih", "abu", "emas", "perak", "kayu", "logam", "kaca", "plastik", "kertas", "batu", "segar", "tua", "baru", "modern", "antik", "kecil", "besar", "muda", "bahagia", "abstrak", "liar", "organik", "minimalis", "panas", "dingin", "kosong", "tradisional", "malam"];
+    if id { ID.contains(&word) } else { EN.contains(&word) }
+}
+
+/// Every word / phrase the dictionary knows (triggers + output terms of all topics),
+/// built once. Used to decide whether a two-word phrase from the subject is meaningful.
+struct Lexicon {
+    words: HashSet<String>,
+    phrases: HashSet<String>,
+}
+
+static LEXICON: LazyLock<Lexicon> = LazyLock::new(|| {
+    let mut words = HashSet::new();
+    let mut phrases = HashSet::new();
+    for t in TOPICS {
+        for term in t.triggers.iter().chain(t.en).chain(t.id) {
+            let n = norm(term);
+            if n.contains(' ') { phrases.insert(n); } else { words.insert(n); }
+        }
+    }
+    Lexicon { words, phrases }
+});
+
+/// A known naming word (noun-like): in the dictionary, tolerating plural "s"/"es".
+fn known_noun(word: &str, id: bool) -> bool {
+    if modifier(word, id) {
+        return false;
+    }
+    let w = &LEXICON.words;
+    w.contains(word)
+        || word.strip_suffix("es").is_some_and(|s| w.contains(s))
+        || word.strip_suffix('s').is_some_and(|s| w.contains(s))
+}
+
+/// Is "a b" a phrase a buyer would actually search? Accept dictionary phrases, a modifier
+/// attached to its head word, or a compound whose head is a known noun. Rejects pairs such
+/// as "fluffy white" (head is a colour) or "flower isolated".
+fn meaningful_pair(a: &str, b: &str, id: bool) -> bool {
+    if stop_word(a, id) || stop_word(b, id) || a.chars().count() < 2 || b.chars().count() < 2 {
+        return false;
+    }
+    if LEXICON.phrases.contains(&format!("{a} {b}")) {
+        return true;
+    }
+    // English head is the last word, Indonesian head is the first.
+    let (head, other) = if id { (a, b) } else { (b, a) };
+    if modifier(head, id) {
+        return false;
+    }
+    modifier(other, id) || known_noun(head, id)
 }
 
 fn asset_label(asset: &str, id: bool) -> &'static str {
@@ -228,30 +288,41 @@ pub fn generate(hint: &str, filename: &str, options: &Options) -> Metadata {
 
     // Keywords, in relevance order: subject phrase → bigrams → single words → topic terms → attributes.
     let mut keywords: Vec<String> = Vec::new();
-    let tokens: Vec<&str> = subj_norm.split_whitespace().collect();
-    let content: Vec<&str> = if subject_known {
-        tokens.iter().copied().filter(|w| !stop_word(w, id) && w.chars().count() > 1).collect()
+    // Keywords are built from a brand-free subject so a brand cannot take part in a phrase
+    // ("nike running" would otherwise consume "running" and hide "running shoes").
+    // The title keeps the original wording; `sanitize` cleans it and warns the user.
+    let kw_subject = strip_trademarks(&subject, id).0;
+    let kw_norm = norm(&kw_subject);
+    let content: Vec<String> = if subject_known {
+        kw_norm.split_whitespace().filter(|w| !stop_word(w, id) && w.chars().count() > 1).map(String::from).collect()
     } else {
         Vec::new()
     };
-    if (2..=4).contains(&content.len()) {
-        keywords.push(content.join(" "));
-    }
-    // Greedy non-overlapping bigrams: "blue sky white clouds" → "blue sky", "white clouds"
-    // (skips the meaningless middle pair "sky white").
-    let mut last_used: Option<usize> = None;
-    for (i, pair) in tokens.windows(2).enumerate() {
-        let valid = subject_known && pair.iter().all(|w| !stop_word(w, id) && w.chars().count() > 1);
-        if valid && last_used.is_none_or(|j| i > j + 1) {
-            keywords.push(format!("{} {}", pair[0], pair[1]));
-            last_used = Some(i);
+    if subject_known {
+        // Phrases never span punctuation: "no filename line, mountain lake" must not yield
+        // "line mountain". Each clause is tokenised on its own.
+        for clause in kw_subject.split([',', ';', ':', '|', '(', ')', '&']) {
+            let tokens: Vec<String> = norm(clause).split_whitespace().map(String::from).collect();
+            // A short, fully meaningful clause is itself a good long-tail phrase ("red rose bouquet").
+            if tokens.len() == 3 && tokens.windows(2).all(|p| meaningful_pair(&p[0], &p[1], id)) {
+                keywords.push(tokens.join(" "));
+            }
+            // Greedy non-overlapping bigrams: "blue sky white clouds" → "blue sky", "white clouds"
+            // (skips the meaningless middle pair "sky white").
+            let mut last_used: Option<usize> = None;
+            for (i, pair) in tokens.windows(2).enumerate() {
+                if last_used.is_none_or(|j| i > j + 1) && meaningful_pair(&pair[0], &pair[1], id) {
+                    keywords.push(format!("{} {}", pair[0], pair[1]));
+                    last_used = Some(i);
+                }
+            }
         }
     }
     keywords.extend(content.iter().map(|w| w.to_string()));
 
     let mut category = 0u8;
     for topic in TOPICS {
-        if topic.triggers.iter().any(|t| matches(&subj_norm, t)) {
+        if topic.triggers.iter().any(|t| matches(&kw_norm, t)) {
             if category == 0 {
                 category = topic.category;
             }
@@ -358,6 +429,43 @@ mod tests {
         let m = generate("kucing oranye tidur di sofa", "", &Options { language: "id".into(), asset_type: "photo".into(), ..Default::default() });
         assert!(m.keywords.iter().any(|k| k == "hewan peliharaan"));
         assert!(m.description.starts_with("Foto"));
+    }
+
+    #[test]
+    fn phrases_are_meaningful_and_never_cross_punctuation() {
+        let m = generate("blue sky with fluffy white clouds", "", &en("photo"));
+        assert!(m.keywords.iter().any(|k| k == "blue sky"));
+        assert!(m.keywords.iter().any(|k| k == "white clouds"), "{:?}", m.keywords);
+        assert!(!m.keywords.iter().any(|k| k == "fluffy white"), "{:?}", m.keywords);
+
+        let m = generate("pink flower isolated on white background", "", &en("vector"));
+        assert!(!m.keywords.iter().any(|k| k == "pink flower white background"), "{:?}", m.keywords);
+        assert!(m.keywords.iter().any(|k| k == "white background"));
+
+        let m = generate("old boat, mountain lake", "", &en("photo"));
+        assert!(!m.keywords.iter().any(|k| k == "boat mountain"), "{:?}", m.keywords);
+        assert!(m.keywords.iter().any(|k| k == "mountain lake"), "{:?}", m.keywords);
+
+        let m = generate("red rose bouquet", "", &en("photo"));
+        assert!(m.keywords.iter().any(|k| k == "red rose bouquet"), "{:?}", m.keywords);
+    }
+
+    #[test]
+    fn function_words_and_unrelated_topics_are_left_out() {
+        let m = generate("Nike running shoes on wooden floor, iphone nearby", "", &en("photo"));
+        assert_eq!(m.title, "Running shoes on wooden floor, smartphone nearby");
+        assert!(m.keywords.iter().any(|k| k == "smartphone"), "{:?}", m.keywords);
+        assert!(!m.keywords.iter().any(|k| k == "nearby"), "{:?}", m.keywords);
+        assert!(m.keywords.iter().any(|k| k == "running shoes"), "{:?}", m.keywords);
+        assert!(m.keywords.iter().any(|k| k == "wooden floor"), "{:?}", m.keywords);
+        // Shoes are fashion, not beauty/cosmetics.
+        assert!(!m.keywords.iter().any(|k| k == "beauty" || k == "cosmetics"), "{:?}", m.keywords);
+    }
+
+    #[test]
+    fn indonesian_modifier_follows_noun() {
+        let m = generate("kucing oranye tidur di sofa", "", &Options { language: "id".into(), asset_type: "photo".into(), ..Default::default() });
+        assert!(m.keywords.iter().any(|k| k == "kucing oranye"), "{:?}", m.keywords);
     }
 
     #[test]

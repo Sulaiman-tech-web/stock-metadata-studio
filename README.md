@@ -6,7 +6,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **Mode Lokal:** offline dan gratis, memakai kamus ±50 topik (EN/ID). Mode ini tidak melihat gambar.
 - Drag & drop banyak file sekaligus: JPG/PNG/WEBP, SVG, video MP4/MOV (frame diambil otomatis), dan EPS/AI yang dipasangkan dengan JPG pratinjau bernama sama.
 - Editor keyword: drag untuk mengurutkan, × untuk menghapus, tempel daftar keyword sekaligus.
-- Keyword merek dagang (Nike, Disney, iPhone, dll.) otomatis dibuang. Duplikat dan variasi kapitalisasi dirapikan.
+- Merek dagang (Nike, Disney, iPhone, dll.) otomatis dibuang dari judul, deskripsi, dan keyword, atau diganti istilah umum bila ada (iPhone → smartphone). Untuk aset editorial, ketik ulang manual di editor. Duplikat dan variasi kapitalisasi dirapikan.
 - Hasil tersimpan otomatis, jadi tidak hilang saat aplikasi ditutup.
 - **Aplikasi desktop Windows** (jendela sendiri, ikon, installer, Start Menu) — tidak perlu membuka browser.
 
