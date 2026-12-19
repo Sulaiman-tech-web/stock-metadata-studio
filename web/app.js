@@ -170,7 +170,15 @@ async function uploadPreview(item, blob) {
   const res = await fetch(`/api/assets/${item.uid}/preview`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1;
+  item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewFrom = 'browser'; item.previewError = '';
+}
+/** Server-side fallback for files the browser cannot decode: TIFF etc., or EPS/AI (embedded thumbnail). */
+async function uploadSource(item, file) {
+  const res = await fetch(`/api/assets/${item.uid}/source`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (res.status === 413 ? 'File terlalu besar untuk dibuat pratinjau.' : `HTTP ${res.status}`));
+  item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewError = '';
+  item.previewFrom = VECTOR_EXT.includes(extOf(file.name)) ? 'embedded' : 'server';
 }
 
 // ------------------------------------------------------------------ adding assets
@@ -191,15 +199,20 @@ async function addFiles(fileList) {
     const main = [...group].sort((a, b) => rank(a) - rank(b))[0];
     const previewFile = [...group].sort((a, b) => previewRank(a) - previewRank(b))[0];
     const canPreview = previewRank(previewFile) < 9;
-    // A preview dropped later for an existing EPS item is attached to it.
-    const existing = items.find(i => stemOf(i.filename) === stem && !i.hasPreview && VECTOR_EXT.includes(extOf(i.filename)) && !VECTOR_EXT.includes(extOf(main.name)));
-    let prev = null;
-    if (canPreview) { try { prev = await makePreviewBlob(previewFile, extOf(previewFile.name)); } catch (e) { console.warn(e); } }
+    // A preview dropped later for an existing EPS item is attached to it (also replacing a low-res embedded thumbnail).
+    const existing = items.find(i => stemOf(i.filename) === stem && (!i.hasPreview || i.previewFrom === 'embedded') && VECTOR_EXT.includes(extOf(i.filename)) && !VECTOR_EXT.includes(extOf(main.name)));
+    let prev = null, browserError = '';
+    if (canPreview) { try { prev = await makePreviewBlob(previewFile, extOf(previewFile.name)); } catch (e) { browserError = e.message; console.warn(e); } }
     if (existing && prev) { try { await uploadPreview(existing, prev.blob); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
+    if (existing && canPreview && IMAGE_EXT.includes(extOf(previewFile.name))) { try { await uploadSource(existing, previewFile); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
     if (items.some(i => i.filename === main.name && i.source !== 'folder')) continue; // already in queue
     const item = newItem({ filename: main.name, files: group.map(f => f.name), kind: kindFromExt(extOf(main.name)),
       orientation: prev ? (prev.width > prev.height * 1.05 ? 'landscape' : prev.height > prev.width * 1.05 ? 'portrait' : 'square') : 'none' });
     if (prev) { try { await uploadPreview(item, prev.blob); } catch (e) { failed++; console.warn(e); } }
+    // Browser could not decode it (TIFF, CMYK oddities, EPS/AI): let the server try the original file.
+    const sourceFile = !item.hasPreview && (canPreview && IMAGE_EXT.includes(extOf(previewFile.name)) ? previewFile : VECTOR_EXT.includes(extOf(main.name)) ? main : null);
+    if (sourceFile) { try { await uploadSource(item, sourceFile); } catch (e) { item.previewError = e.message; console.warn(e); } }
+    else if (!item.hasPreview && browserError) item.previewError = `Pratinjau gagal: ${browserError}`;
     if (!item.hasPreview) noPreview++;
     items.push(item); appendQueueRow(item); added++;
   }
@@ -312,7 +325,13 @@ async function processItem(item) {
   try {
     const hint = [opts.hintTemplate, item.hint].map(s => (s || '').trim()).filter(Boolean).join('. ');
     const meta = await api('/api/analyze', { filename: item.filename, hint, asset_uid: item.hasPreview ? item.uid : null, engine: opts.engine, options: requestOptions(item) });
-    if (opts.engine === 'ai' && !item.hasPreview && (item.hadImage || item.source === 'drop')) meta.warnings.unshift('Pratinjau tidak tersedia — AI hanya membaca teks. Seret ulang file untuk analisis gambar.');
+    if (opts.engine === 'ai' && !item.hasPreview && (item.hadImage || item.source !== 'text')) {
+      // One specific warning instead of the server's generic "text only" line plus ours.
+      meta.warnings = meta.warnings.filter(w => !/text only|hanya membaca teks/i.test(w));
+      meta.warnings.unshift(noPreviewReason(item));
+    } else if (opts.engine === 'ai' && item.previewFrom === 'embedded') {
+      meta.warnings.unshift('AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama.');
+    }
     addUsage(item, meta);
     item.meta = meta; item.status = 'done'; item.retries = 0;
     quickQc(item);
@@ -325,6 +344,12 @@ async function processItem(item) {
   }
   renderQueueItem(item); updateCounts(); if (item.uid === selected) renderEditor(); persist();
   return outcome;
+}
+function noPreviewReason(item) {
+  const ext = extOf(item.filename);
+  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${ext.toUpperCase()} ini tidak punya pratinjau tersemat. Seret juga JPG bernama sama (${stemOf(item.filename)}.jpg) lalu ↻ Ulangi.`;
+  if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
+  return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
 }
 async function run(targets) {
   if (running) return;

@@ -19,6 +19,8 @@ pub const THUMB_PX: u32 = 240;
 /// Hard cap per scan, so pointing the app at C:\ does not hang it.
 pub const MAX_SCAN_FILES: usize = 20_000;
 const MAX_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
+/// Original files the browser could not decode (TIFF, EPS/AI) are sent whole.
+pub const MAX_SOURCE_BYTES: usize = 200 * 1024 * 1024;
 
 const RASTER_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "gif", "bmp"];
 const VECTOR_EXT: &[&str] = &["eps", "ai"];
@@ -165,7 +167,10 @@ pub fn scan(dir: &Path, recursive: bool, read_embedded: bool) -> Result<ScanResu
         let main = group.iter().min_by_key(|p| main_rank(p)).cloned().unwrap_or_default();
         let preview = group.iter().filter(|p| preview_rank(p) < 9).min_by_key(|p| preview_rank(p)).cloned();
         let preview_ext = preview.as_deref().map(ext_of).unwrap_or_default();
-        let server_preview = RASTER_EXT.contains(&preview_ext.as_str());
+        // EPS/AI without a companion raster: the server tries the thumbnail embedded in the file.
+        let preview = preview.or_else(|| VECTOR_EXT.contains(&ext_of(&main).as_str()).then(|| main.clone()));
+        let preview_ext = preview.as_deref().map(ext_of).unwrap_or(preview_ext);
+        let server_preview = RASTER_EXT.contains(&preview_ext.as_str()) || VECTOR_EXT.contains(&preview_ext.as_str());
         let browser_preview = !server_preview && preview.is_some();
         let uid = uid_for(&main);
         let embedded = if read_embedded { crate::embed::read_file(&main).map(|m| EmbeddedView { title: m.title, description: m.description, keywords: m.keywords }) } else { None };
@@ -218,8 +223,24 @@ pub struct Cache {
     thumbs: PathBuf,
 }
 
+#[derive(Debug)]
 pub struct PreviewInfo {
     pub dhash: String,
+}
+
+/// Raster decode, else an embedded vector thumbnail.
+fn decode_any(bytes: &[u8]) -> Result<DynamicImage, String> {
+    match image::load_from_memory(bytes) {
+        Ok(img) => Ok(img),
+        Err(e) => crate::thumbnail::extract(bytes).ok_or_else(|| {
+            let ps = bytes.starts_with(b"%!PS") || bytes.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) || bytes.starts_with(b"%PDF");
+            if ps {
+                "File EPS/AI ini tidak punya pratinjau tersemat. Seret juga JPG bernama sama.".to_string()
+            } else {
+                format!("Format gambar tidak bisa dibaca: {e}")
+            }
+        }),
+    }
 }
 
 impl Cache {
@@ -260,14 +281,34 @@ impl Cache {
         self.store(uid, &img)
     }
 
+    /// Store a preview from an original file the browser could not decode: a raster format the
+    /// `image` crate reads (TIFF, BMP, ...) or the thumbnail embedded in an EPS/AI. Blocking.
+    pub fn store_source(&self, uid: &str, bytes: &[u8]) -> Result<PreviewInfo, String> {
+        if bytes.len() > MAX_SOURCE_BYTES {
+            return Err("File terlalu besar untuk dibuat pratinjau (maks. 200 MB).".into());
+        }
+        let img = decode_any(bytes)?;
+        self.store(uid, &img)
+    }
+
     /// Build the preview from a file on disk (folder mode). Blocking; can take ~1 s on 50 MP.
     pub fn store_from_file(&self, uid: &str, path: &Path) -> Result<PreviewInfo, String> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if VECTOR_EXT.contains(&ext_of(path).as_str()) {
+            let meta = std::fs::metadata(path).map_err(|e| format!("Tidak bisa membuka {name}: {e}"))?;
+            if meta.len() as usize > MAX_SOURCE_BYTES {
+                return Err(format!("{name} terlalu besar untuk dicari pratinjaunya (maks. 200 MB)."));
+            }
+            let bytes = std::fs::read(path).map_err(|e| format!("Tidak bisa membuka {name}: {e}"))?;
+            let img = crate::thumbnail::extract(&bytes).ok_or_else(|| format!("{name} tidak punya pratinjau tersemat. Simpan JPG bernama sama di folder yang sama."))?;
+            return self.store(uid, &img);
+        }
         let reader = image::ImageReader::open(path).map_err(|e| format!("Tidak bisa membuka {}: {e}", path.display()))?;
         let img = reader
             .with_guessed_format()
             .map_err(|e| e.to_string())?
             .decode()
-            .map_err(|e| format!("Gagal membaca gambar {}: {e}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()))?;
+            .map_err(|e| format!("Gagal membaca gambar {name}: {e}"))?;
         self.store(uid, &img)
     }
 
@@ -407,6 +448,41 @@ mod tests {
         assert!(e.preview_path.as_ref().unwrap().ends_with("Flower.jpg"));
         // Stable uids across scans.
         assert_eq!(scan(&d, false, false).unwrap().0[0].uid, assets[0].uid);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    fn xmp_eps(img: &DynamicImage) -> Vec<u8> {
+        use base64::Engine;
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg.into_inner());
+        format!("%!PS-Adobe-3.1 EPSF-3.0\n<xmpGImg:image>{b64}</xmpGImg:image>\n%%EOF").into_bytes()
+    }
+
+    #[test]
+    fn lone_vector_uses_embedded_thumbnail_and_tiff_decodes_server_side() {
+        let d = tmpdir("lonevec");
+        std::fs::write(d.join("leaf.eps"), xmp_eps(&gradient(256, 200, false))).unwrap();
+        std::fs::write(d.join("bare.ai"), b"%PDF-1.6 no thumbnail").unwrap();
+        let (assets, entries, _) = scan(&d, false, false).unwrap();
+        let leaf = assets.iter().find(|a| a.filename == "leaf.eps").unwrap();
+        assert!(leaf.server_preview && !leaf.browser_preview);
+        let cache = Cache::new(&d.join("cache"));
+        for (uid, e) in &entries {
+            let r = cache.store_from_file(uid, e.preview_path.as_ref().unwrap());
+            if e.path.ends_with("leaf.eps") {
+                assert!(r.is_ok(), "{r:?}");
+                assert!(cache.has_preview(uid));
+            } else {
+                assert!(r.unwrap_err().contains("tidak punya pratinjau tersemat"));
+            }
+        }
+        // Browser-undecodable uploads: TIFF bytes, EPS bytes, and garbage.
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        gradient(300, 200, true).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
+        assert!(cache.store_source("t0001", &tiff.into_inner()).is_ok());
+        assert!(cache.store_source("e0001", &xmp_eps(&gradient(256, 200, true))).is_ok());
+        assert!(cache.store_source("g0001", b"%!PS-Adobe-3.0 EPSF-3.0").unwrap_err().contains("JPG bernama sama"));
         let _ = std::fs::remove_dir_all(d);
     }
 

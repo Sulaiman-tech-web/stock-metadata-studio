@@ -14,6 +14,7 @@ mod platforms;
 mod providers;
 mod quality;
 mod storage;
+mod thumbnail;
 
 use axum::{
     Json, Router,
@@ -349,7 +350,11 @@ async fn ensure_preview(state: &Shared, uid: &str) -> Result<Option<String>, Str
         return Ok(None);
     }
     let source = state.registry.read().await.get(uid).and_then(|e| e.preview_path.clone());
-    let Some(src) = source.filter(|p| library::kind_for(&p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()) == "photo") else {
+    // Raster files, and EPS/AI (embedded thumbnail). SVG/video are rendered by the browser.
+    let Some(src) = source.filter(|p| {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        library::kind_for(&ext) == "photo" || ext == "eps" || ext == "ai"
+    }) else {
         return Err("Pratinjau belum ada.".into());
     };
     let _slot = state.decode_slots.acquire().await.map_err(|_| "Server sedang berhenti.".to_string())?;
@@ -444,6 +449,22 @@ async fn asset_preview_upload(State(state): State<Shared>, UrlPath(uid): UrlPath
     match blocking(move || cache.store_upload(&uid, &body)).await {
         Ok(Ok(info)) => Json(json!({ "ok": true, "dhash": info.dhash })).into_response(),
         Ok(Err(e)) => err(StatusCode::BAD_REQUEST, e),
+        Err(r) => r,
+    }
+}
+
+/// Original file the browser could not decode (TIFF, EPS/AI): the server builds the preview.
+async fn asset_source_upload(State(state): State<Shared>, UrlPath(uid): UrlPath<String>, body: Bytes) -> Response {
+    if !storage::valid_uid(&uid) {
+        return err(StatusCode::BAD_REQUEST, "ID aset tidak valid.");
+    }
+    let Ok(_slot) = state.decode_slots.acquire().await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "Server sedang berhenti.");
+    };
+    let cache = state.cache.clone();
+    match blocking(move || cache.store_source(&uid, &body)).await {
+        Ok(Ok(info)) => Json(json!({ "ok": true, "dhash": info.dhash })).into_response(),
+        Ok(Err(e)) => err(StatusCode::UNPROCESSABLE_ENTITY, e),
         Err(r) => r,
     }
 }
@@ -837,6 +858,7 @@ fn build_app(state: Shared) -> Router {
         .route("/api/assets/{uid}/thumb", get(asset_thumb))
         .route("/api/assets/{uid}/raw", get(asset_raw))
         .route("/api/assets/{uid}/preview", post(asset_preview_upload))
+        .route("/api/assets/{uid}/source", post(asset_source_upload).layer(DefaultBodyLimit::max(library::MAX_SOURCE_BYTES)))
         .route("/api/analyze", post(analyze))
         .route("/api/quality", post(quality_check).layer(DefaultBodyLimit::max(WORKSPACE_LIMIT)))
         .route("/api/export", post(export_csv).layer(DefaultBodyLimit::max(WORKSPACE_LIMIT)))
