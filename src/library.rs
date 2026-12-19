@@ -24,7 +24,7 @@ pub const MAX_SOURCE_BYTES: usize = 200 * 1024 * 1024;
 
 const RASTER_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "gif", "bmp"];
 const VECTOR_EXT: &[&str] = &["eps", "ai"];
-const VIDEO_EXT: &[&str] = &["mp4", "mov", "webm", "m4v"];
+pub const VIDEO_EXT: &[&str] = &["mp4", "mov", "webm", "m4v"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetEntry {
@@ -226,7 +226,8 @@ pub struct Cache {
 #[derive(Debug)]
 pub struct PreviewInfo {
     pub dhash: String,
-    /// "image" (decoded file), "ghostscript" (rendered vector), "embedded" (thumbnail in EPS/AI).
+    /// "image" (decoded file), "ghostscript" (rendered vector), "embedded" (thumbnail in EPS/AI),
+    /// "ffmpeg" (video frame).
     pub source: &'static str,
 }
 
@@ -316,6 +317,10 @@ impl Cache {
     /// Build the preview from a file on disk (folder mode). Blocking; can take ~1 s on 50 MP.
     pub fn store_from_file(&self, uid: &str, path: &Path) -> Result<PreviewInfo, String> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if VIDEO_EXT.contains(&ext_of(path).as_str()) || ext_of(path) == "tmpvideo" {
+            let img = crate::ffmpeg::frame(path, PREVIEW_PX).map_err(|e| format!("{name}: {e}"))?;
+            return self.store(uid, &img, "ffmpeg");
+        }
         if VECTOR_EXT.contains(&ext_of(path).as_str()) {
             let meta = std::fs::metadata(path).map_err(|e| format!("Tidak bisa membuka {name}: {e}"))?;
             if meta.len() as usize > MAX_SOURCE_BYTES {

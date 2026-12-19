@@ -2634,6 +2634,7 @@ dependencies = [
  "base64 0.22.1",
  "crc32fast",
  "embed-resource",
+ "http-body-util",
  "image",
  "reqwest",
  "rfd",

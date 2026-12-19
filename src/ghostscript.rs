@@ -4,13 +4,15 @@
 //!
 //! Lookup order: `SMS_GHOSTSCRIPT` → `PATH` → (Windows) `C:\Program Files\gs\gs*\bin`.
 
+use crate::external::{command, run};
 use image::DynamicImage;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Info {
@@ -18,60 +20,19 @@ pub struct Info {
     pub version: String,
 }
 
-fn command(exe: &Path) -> Command {
-    let mut cmd = Command::new(exe);
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
-/// Run with a deadline; returns (success, stdout, stderr). Output is small (bbox lines, version).
-fn run(mut cmd: Command, timeout: Duration) -> Result<(bool, String, String), String> {
-    let mut child = cmd.spawn().map_err(|e| format!("Ghostscript tidak bisa dijalankan: {e}"))?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Ghostscript terlalu lama (>60 detik).".into());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
-            Err(e) => return Err(format!("Ghostscript gagal: {e}")),
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| format!("Ghostscript gagal: {e}"))?;
-    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
-}
-
 fn candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(p) = std::env::var_os("SMS_GHOSTSCRIPT").filter(|p| !p.is_empty()) {
-        out.push(PathBuf::from(p));
-    }
     let names: &[&str] = if cfg!(windows) { &["gswin64c.exe", "gswin32c.exe", "gs.exe"] } else { &["gs"] };
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            out.extend(names.iter().map(|n| dir.join(n)));
-        }
-    }
+    let mut extra = Vec::new();
     if cfg!(windows) {
         for root in ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os) {
-            let gs = PathBuf::from(root).join("gs");
-            let mut versions: Vec<PathBuf> = std::fs::read_dir(&gs).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            let mut versions: Vec<PathBuf> = std::fs::read_dir(PathBuf::from(root).join("gs")).into_iter().flatten().flatten().map(|e| e.path()).collect();
             versions.sort();
             for v in versions.iter().rev() {
-                out.extend(names.iter().map(|n| v.join("bin").join(n)));
+                extra.extend(names.iter().map(|n| v.join("bin").join(n)));
             }
         }
     }
-    out
+    crate::external::candidates("SMS_GHOSTSCRIPT", names, extra)
 }
 
 fn detect() -> Option<Info> {
@@ -127,9 +88,7 @@ pub fn render(file: &Path, max_px: u32) -> Result<DynamicImage, String> {
     let dpi = parse_bbox(&stderr).map(|(w, h)| dpi_for(w, h, max_px)).unwrap_or(150);
 
     // Pass 2: render to a temporary PNG (white background, anti-aliased).
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let out = std::env::temp_dir().join(format!("sms-gs-{}-{n}.png", std::process::id()));
+    let out = crate::external::temp_path("gs", "png");
     let mut cmd = command(exe);
     base_args(&mut cmd);
     cmd.args(["-sDEVICE=png16m", "-dTextAlphaBits=4", "-dGraphicsAlphaBits=4", "-dEPSCrop", "-dUseCropBox"])
@@ -168,10 +127,7 @@ pub fn lacks_pdf_content(bytes: &[u8]) -> bool {
 /// Same, for bytes received from the browser: written to a temp file first.
 pub fn render_bytes(bytes: &[u8], max_px: u32) -> Result<DynamicImage, String> {
     info().ok_or("Ghostscript tidak terpasang.")?;
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let ext = if bytes.starts_with(b"%PDF") { "pdf" } else { "eps" };
-    let tmp = std::env::temp_dir().join(format!("sms-gs-in-{}-{n}.{ext}", std::process::id()));
+    let tmp = crate::external::temp_path("gs-in", if bytes.starts_with(b"%PDF") { "pdf" } else { "eps" });
     std::fs::write(&tmp, bytes).map_err(|e| format!("Gagal menulis file sementara: {e}"))?;
     let r = render(&tmp, max_px);
     let _ = std::fs::remove_file(&tmp);

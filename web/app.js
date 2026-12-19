@@ -180,6 +180,14 @@ async function uploadSource(item, file) {
   item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewError = '';
   item.previewFrom = data.source === 'image' ? 'server' : (data.source || 'server'); // or ghostscript / embedded
 }
+/** Video with a codec WebView2 cannot play (HEVC, ProRes...): FFmpeg on the server takes a frame. */
+async function uploadVideo(item, file) {
+  const res = await fetch(`/api/assets/${item.uid}/video`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewError = ''; item.previewFrom = 'ffmpeg';
+}
+const CODEC_HELP = 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca WebView2.';
 
 // ------------------------------------------------------------------ adding assets
 function newItem(fields) {
@@ -200,7 +208,7 @@ async function addFiles(fileList) {
     const previewFile = [...group].sort((a, b) => previewRank(a) - previewRank(b))[0];
     const canPreview = previewRank(previewFile) < 9;
     // A preview dropped later for an existing EPS item is attached to it (also replacing a low-res embedded thumbnail).
-    const existing = items.find(i => stemOf(i.filename) === stem && (!i.hasPreview || i.previewFrom === 'embedded') && VECTOR_EXT.includes(extOf(i.filename)) && !VECTOR_EXT.includes(extOf(main.name)));
+    const existing = items.find(i => stemOf(i.filename) === stem && (!i.hasPreview || i.previewFrom === 'embedded') && [...VECTOR_EXT, ...VIDEO_EXT].includes(extOf(i.filename)) && IMAGE_EXT.includes(extOf(main.name)));
     let prev = null, browserError = '';
     if (canPreview) { try { prev = await makePreviewBlob(previewFile, extOf(previewFile.name)); } catch (e) { browserError = e.message; console.warn(e); } }
     if (existing && prev) { try { await uploadPreview(existing, prev.blob); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
@@ -211,7 +219,13 @@ async function addFiles(fileList) {
     if (prev) { try { await uploadPreview(item, prev.blob); } catch (e) { failed++; console.warn(e); } }
     // Browser could not decode it (TIFF, CMYK oddities, EPS/AI): let the server try the original file.
     const sourceFile = !item.hasPreview && (canPreview && IMAGE_EXT.includes(extOf(previewFile.name)) ? previewFile : VECTOR_EXT.includes(extOf(main.name)) ? main : null);
+    const videoFile = !item.hasPreview && !sourceFile && VIDEO_EXT.includes(extOf(previewFile.name)) ? previewFile : null;
     if (sourceFile) { try { await uploadSource(item, sourceFile); } catch (e) { item.previewError = e.message; console.warn(e); } }
+    else if (videoFile && settings?.ffmpeg) {
+      notify(`Mengambil frame dengan FFmpeg: ${videoFile.name}…`, 'info');
+      try { await uploadVideo(item, videoFile); } catch (e) { item.previewError = e.message; console.warn(e); }
+    }
+    else if (videoFile) item.previewError = CODEC_HELP;
     else if (!item.hasPreview && browserError) item.previewError = `Pratinjau gagal: ${browserError}`;
     if (!item.hasPreview) noPreview++;
     items.push(item); appendQueueRow(item); added++;
@@ -296,7 +310,18 @@ async function prepareFolderPreviews() {
         if (VIDEO_EXT.includes(ext)) prev = await makePreviewBlob(null, ext, rawUrl);
         else prev = await makePreviewBlob(await (await fetch(rawUrl)).blob(), ext);
         await uploadPreview(it, prev.blob); it.needsBrowserPreview = false; renderQueueItem(it);
-      } catch (e) { it.previewError = e.message; console.warn(e); }
+      } catch (e) {
+        const isVideo = VIDEO_EXT.includes(extOf(it.filename));
+        it.previewError = isVideo ? CODEC_HELP : e.message; console.warn(e);
+        if (isVideo && settings?.ffmpeg) {
+          // The server reads the file from disk directly: no upload needed in folder mode.
+          try {
+            const res = (await api('/api/assets/ensure', { uids: [it.uid] })).results[it.uid];
+            if (res?.ok) { it.hasPreview = true; it.dhash = res.dhash || ''; it.previewFrom = 'ffmpeg'; it.previewError = ''; it.needsBrowserPreview = false; it.thumbV = (it.thumbV || 0) + 1; renderQueueItem(it); }
+            else if (res) it.previewError = res.error;
+          } catch (e2) { it.previewError = e2.message; }
+        }
+      }
       persist();
     }
     if (server.length || browser.length) notify('Pratinjau siap. Klik Generate metadata.', 'success');
@@ -348,6 +373,7 @@ async function processItem(item) {
 function noPreviewReason(item) {
   const ext = extOf(item.filename);
   if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu ↻ Ulangi.`;
+  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu ↻ Ulangi.`;
   if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
   return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
 }
@@ -767,6 +793,12 @@ function renderProviderCards() {
   }));
 }
 function renderGhostscript() {
+  const ff = settings.ffmpeg, fbox = $('#ffState');
+  fbox.className = `keystate ${ff ? 'ok' : 'no'}`;
+  fbox.replaceChildren(ff
+    ? document.createTextNode(`✓ FFmpeg ${ff.version} terdeteksi — video HEVC/ProRes tetap bisa dianalisis.`)
+    : el('span', {}, document.createTextNode('○ FFmpeg tidak ditemukan — video yang codec-nya tidak didukung WebView2 (HEVC/H.265, ProRes) hanya dibaca dari nama file. Pasang dari '),
+        el('a', { href: 'https://www.gyan.dev/ffmpeg/builds/', target: '_blank', rel: 'noreferrer', text: 'gyan.dev ↗' }), document.createTextNode(' atau "winget install ffmpeg", lalu buka ulang aplikasi.')));
   const gs = settings.ghostscript, box = $('#gsState');
   box.className = `keystate ${gs ? 'ok' : 'no'}`;
   box.replaceChildren(gs

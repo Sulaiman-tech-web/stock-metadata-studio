@@ -7,6 +7,8 @@ mod config;
 mod desktop;
 mod embed;
 mod export;
+mod external;
+mod ffmpeg;
 mod ghostscript;
 mod library;
 mod local_engine;
@@ -166,6 +168,7 @@ fn settings_view(cfg: &config::Config) -> serde_json::Value {
         "prices": cfg.prices,
         "order": providers::PROVIDERS.iter().map(|p| p.id).collect::<Vec<_>>(),
         "ghostscript": ghostscript::info(),
+        "ffmpeg": ffmpeg::info(),
         "providers": list,
     })
 }
@@ -355,7 +358,7 @@ async fn ensure_preview(state: &Shared, uid: &str) -> Result<Option<library::Pre
     // Raster files, and EPS/AI (embedded thumbnail). SVG/video are rendered by the browser.
     let Some(src) = source.filter(|p| {
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        library::kind_for(&ext) == "photo" || ext == "eps" || ext == "ai"
+        library::kind_for(&ext) == "photo" || ext == "eps" || ext == "ai" || (library::VIDEO_EXT.contains(&ext.as_str()) && ffmpeg::info().is_some())
     }) else {
         return Err("Pratinjau belum ada.".into());
     };
@@ -467,6 +470,58 @@ async fn asset_source_upload(State(state): State<Shared>, UrlPath(uid): UrlPath<
     match blocking(move || cache.store_source(&uid, &body)).await {
         Ok(Ok(info)) => Json(json!({ "ok": true, "dhash": info.dhash, "source": info.source })).into_response(),
         Ok(Err(e)) => err(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Err(r) => r,
+    }
+}
+
+/// Largest dropped video accepted for server-side frame extraction (streamed to disk).
+const MAX_VIDEO_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
+/// Dropped video the browser could not decode: streamed to a temp file (never held in
+/// memory: 4K clips are gigabytes), then FFmpeg extracts a frame.
+async fn asset_video_upload(State(state): State<Shared>, UrlPath(uid): UrlPath<String>, body: axum::body::Body) -> Response {
+    use http_body_util::BodyExt;
+    use tokio::io::AsyncWriteExt;
+    if !storage::valid_uid(&uid) {
+        return err(StatusCode::BAD_REQUEST, "ID aset tidak valid.");
+    }
+    if ffmpeg::info().is_none() {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "FFmpeg tidak terpasang.");
+    }
+    // ".tmpvideo" routes the file to FFmpeg whatever the original container was.
+    let tmp = external::temp_path("video", "tmpvideo");
+    let written: Result<(), String> = async {
+        let mut file = tokio::fs::File::create(&tmp).await.map_err(|e| format!("Gagal membuat file sementara: {e}"))?;
+        let mut body = body;
+        let mut total = 0u64;
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|e| format!("Upload terputus: {e}"))?;
+            if let Ok(data) = frame.into_data() {
+                total += data.len() as u64;
+                if total > MAX_VIDEO_BYTES {
+                    return Err("Video terlalu besar (maks. 16 GB).".into());
+                }
+                file.write_all(&data).await.map_err(|e| format!("Gagal menulis file sementara: {e}"))?;
+            }
+        }
+        file.flush().await.map_err(|e| format!("Gagal menulis file sementara: {e}"))
+    }
+    .await;
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return err(StatusCode::BAD_REQUEST, e);
+    }
+    let Ok(_slot) = state.decode_slots.acquire().await else {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return err(StatusCode::SERVICE_UNAVAILABLE, "Server sedang berhenti.");
+    };
+    let cache = state.cache.clone();
+    let path = tmp.clone();
+    let result = blocking(move || cache.store_from_file(&uid, &path)).await;
+    let _ = tokio::fs::remove_file(&tmp).await;
+    match result {
+        Ok(Ok(info)) => Json(json!({ "ok": true, "dhash": info.dhash, "source": info.source })).into_response(),
+        Ok(Err(e)) => err(StatusCode::UNPROCESSABLE_ENTITY, e.replace(&format!("{}: ", tmp.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()), "")),
         Err(r) => r,
     }
 }
@@ -781,6 +836,7 @@ fn startup_gc(workspace: &storage::Workspace, cache: &library::Cache, registry: 
 async fn serve(listener: tokio::net::TcpListener, port: u16) {
     // Probe for Ghostscript off the request path (it runs `gs --version` once).
     tokio::task::spawn_blocking(ghostscript::info);
+    tokio::task::spawn_blocking(ffmpeg::info);
     let config_path = config::config_path();
     let cfg = config::load(&config_path);
     let data_dir = storage::data_dir();
@@ -863,6 +919,7 @@ fn build_app(state: Shared) -> Router {
         .route("/api/assets/{uid}/raw", get(asset_raw))
         .route("/api/assets/{uid}/preview", post(asset_preview_upload))
         .route("/api/assets/{uid}/source", post(asset_source_upload).layer(DefaultBodyLimit::max(library::MAX_SOURCE_BYTES)))
+        .route("/api/assets/{uid}/video", post(asset_video_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/analyze", post(analyze))
         .route("/api/quality", post(quality_check).layer(DefaultBodyLimit::max(WORKSPACE_LIMIT)))
         .route("/api/export", post(export_csv).layer(DefaultBodyLimit::max(WORKSPACE_LIMIT)))
