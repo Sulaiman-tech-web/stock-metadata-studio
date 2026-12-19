@@ -1,101 +1,164 @@
-//! Persistent local settings (provider, model, API keys). Keys are stored only in a local
+//! Persistent local settings (provider, model, API keys, fallback chain). Keys are stored only in a local
 //! JSON file next to where the app runs and are never sent back to the browser in full.
 
+use crate::providers;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct ProviderCfg {
     pub api_key: String,
     pub model: String,
+    /// Only used by providers with an editable endpoint (Ollama, custom).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
 }
+
+/// User-entered price in USD per 1 million tokens. Prices change too often to hard-code.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+}
+
+/// Most fallback providers tried after the primary one fails.
+pub const MAX_FALLBACKS: usize = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// "gemini" | "openai" | "anthropic"
+    /// Provider id from `providers::PROVIDERS`.
     pub provider: String,
-    pub gemini: ProviderCfg,
-    pub openai: ProviderCfg,
-    pub anthropic: ProviderCfg,
+    /// Provider id → its settings. Every registered provider has an entry after `normalized()`.
+    /// Field-level default (empty), not the normalized `Config::default()`: otherwise a v0.4
+    /// file would get default entries and its legacy keys would never be migrated.
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderCfg>,
+    /// Ordered provider ids tried when the primary fails (rate limit, outage, bad key).
+    pub fallback: Vec<String>,
     /// Parallel AI requests from the UI (1..=6).
     pub concurrency: usize,
+    /// Long side of the image sent to the AI: 768 ("hemat") or 1024 ("detail").
+    /// Gemini bills 258 tokens per 768 px tile, so 768 px costs ~4x fewer image tokens than 1024.
+    pub preview_px: u32,
+    /// Model id → price per 1M tokens.
+    pub prices: BTreeMap<String, Price>,
+    // v0.2–v0.4 layout. Read for migration and still written (mirrored from `providers`), so
+    // going back to v0.4 keeps the saved keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini: Option<ProviderCfg>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub openai: Option<ProviderCfg>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anthropic: Option<ProviderCfg>,
 }
 
-/// Gemini 3.8 Flash: GA, vision, stable pricing — a good default for batch metadata.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
-pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4.1-mini";
-pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+const LEGACY: [&str; 3] = ["gemini", "openai", "anthropic"];
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            provider: "gemini".into(),
-            gemini: ProviderCfg { api_key: String::new(), model: DEFAULT_GEMINI_MODEL.into() },
-            openai: ProviderCfg { api_key: String::new(), model: DEFAULT_OPENAI_MODEL.into() },
-            anthropic: ProviderCfg { api_key: String::new(), model: DEFAULT_ANTHROPIC_MODEL.into() },
+            provider: providers::DEFAULT_PROVIDER.into(),
+            providers: BTreeMap::new(),
+            fallback: Vec::new(),
             concurrency: 3,
+            preview_px: 768,
+            prices: Default::default(),
+            gemini: None,
+            openai: None,
+            anthropic: None,
         }
+        .normalized()
     }
 }
 
 impl Config {
-    pub fn normalized(mut self) -> Self {
-        if !["gemini", "openai", "anthropic"].contains(&self.provider.as_str()) {
-            self.provider = "gemini".into();
-        }
-        for (cfg, default) in [
-            (&mut self.gemini, DEFAULT_GEMINI_MODEL),
-            (&mut self.openai, DEFAULT_OPENAI_MODEL),
-            (&mut self.anthropic, DEFAULT_ANTHROPIC_MODEL),
-        ] {
-            cfg.model = cfg.model.trim().to_string();
-            cfg.api_key = cfg.api_key.trim().to_string();
-            if cfg.model.is_empty() {
-                cfg.model = default.into();
-            }
-        }
-        // Gemini 1.x/2.x were shut down (2.5 Flash/Pro on 2026-12-01): move saved configs forward.
-        if is_retired_gemini(&self.gemini.model) {
-            self.gemini.model = DEFAULT_GEMINI_MODEL.into();
-        }
-        self.concurrency = self.concurrency.clamp(1, 6);
-        self
-    }
-
-    pub fn provider_cfg(&self, provider: &str) -> &ProviderCfg {
-        match provider {
-            "openai" => &self.openai,
-            "anthropic" => &self.anthropic,
-            _ => &self.gemini,
-        }
-    }
-
-    pub fn provider_cfg_mut(&mut self, provider: &str) -> &mut ProviderCfg {
-        match provider {
+    fn legacy_slot(&mut self, id: &str) -> &mut Option<ProviderCfg> {
+        match id {
             "openai" => &mut self.openai,
             "anthropic" => &mut self.anthropic,
             _ => &mut self.gemini,
         }
     }
 
-    /// Effective key: the saved key, else the conventional environment variable.
-    pub fn effective_key(&self, provider: &str) -> String {
-        let saved = &self.provider_cfg(provider).api_key;
-        if !saved.is_empty() {
-            return saved.clone();
+    pub fn normalized(mut self) -> Self {
+        // Migrate the v0.4 layout: legacy fields fill entries the map does not have yet.
+        for id in LEGACY {
+            if let Some(old) = self.legacy_slot(id).clone() {
+                self.providers.entry(id.to_string()).or_insert(old);
+            }
         }
-        let var = match provider {
-            "openai" => "OPENAI_API_KEY",
-            "anthropic" => "ANTHROPIC_API_KEY",
-            _ => "GEMINI_API_KEY",
-        };
-        std::env::var(var).unwrap_or_default().trim().to_string()
+        self.providers.retain(|id, _| providers::get(id).is_some());
+        for spec in providers::PROVIDERS {
+            let cfg = self.providers.entry(spec.id.to_string()).or_default();
+            cfg.model = cfg.model.trim().to_string();
+            cfg.api_key = cfg.api_key.trim().to_string();
+            cfg.base_url = cfg.base_url.trim().trim_end_matches('/').to_string();
+            if cfg.model.is_empty() {
+                cfg.model = spec.default_model.into();
+            }
+            if !spec.custom_base || !providers::valid_base_url(&cfg.base_url) {
+                cfg.base_url.clear();
+            }
+        }
+        if providers::get(&self.provider).is_none() {
+            self.provider = providers::DEFAULT_PROVIDER.into();
+        }
+        // Gemini 1.x/2.x were shut down (2.5 Flash/Pro on 2026-12-01): move saved configs forward.
+        if let Some(g) = self.providers.get_mut("gemini")
+            && is_retired_gemini(&g.model)
+        {
+            g.model = DEFAULT_GEMINI_MODEL.into();
+        }
+        let mut seen = vec![self.provider.clone()];
+        self.fallback.retain(|id| {
+            let ok = providers::get(id).is_some() && !seen.contains(id);
+            seen.push(id.clone());
+            ok
+        });
+        self.fallback.truncate(MAX_FALLBACKS);
+        self.concurrency = self.concurrency.clamp(1, 6);
+        self.preview_px = if self.preview_px >= 1024 { 1024 } else { 768 };
+        self.prices.retain(|model, p| {
+            !model.trim().is_empty() && model.len() <= 128 && p.input.is_finite() && p.output.is_finite() && p.input >= 0.0 && p.output >= 0.0 && (p.input > 0.0 || p.output > 0.0)
+        });
+        for id in LEGACY {
+            let mirror = self.providers.get(id).cloned();
+            *self.legacy_slot(id) = mirror;
+        }
+        self
+    }
+
+    pub fn provider_cfg(&self, provider: &str) -> ProviderCfg {
+        self.providers.get(provider).cloned().unwrap_or_default()
+    }
+
+    /// Entry for a registered provider (created if missing). Callers must pass a known id.
+    pub fn provider_cfg_mut(&mut self, provider: &str) -> &mut ProviderCfg {
+        self.providers.entry(provider.to_string()).or_default()
+    }
+
+    /// Effective key: the saved key, else the provider's conventional environment variable(s).
+    pub fn effective_key(&self, provider: &str) -> String {
+        let saved = self.providers.get(provider).map(|c| c.api_key.as_str()).unwrap_or("");
+        if !saved.is_empty() {
+            return saved.to_string();
+        }
+        providers::spec(provider)
+            .key_env
+            .iter()
+            .filter_map(|v| std::env::var(v).ok())
+            .map(|v| v.trim().to_string())
+            .find(|v| !v.is_empty())
+            .unwrap_or_default()
     }
 
     pub fn key_source(&self, provider: &str) -> &'static str {
-        if !self.provider_cfg(provider).api_key.is_empty() {
+        if self.providers.get(provider).is_some_and(|c| !c.api_key.is_empty()) {
             "saved"
         } else if !self.effective_key(provider).is_empty() {
             "env"
@@ -103,6 +166,35 @@ impl Config {
             "none"
         }
     }
+
+    /// Ready to send requests: has a key, or the provider works without one.
+    pub fn is_usable(&self, provider: &str) -> bool {
+        let spec = providers::spec(provider);
+        let has_endpoint = !providers::resolve_base_url(spec, &self.provider_cfg(provider).base_url).is_empty();
+        has_endpoint && (!spec.key_required || !self.effective_key(provider).is_empty())
+    }
+
+    /// Everything the AI client needs for one provider.
+    pub fn resolved(&self, provider: &str) -> Resolved {
+        let spec = providers::spec(provider);
+        let c = self.provider_cfg(spec.id);
+        Resolved { provider: spec.id.to_string(), model: c.model, api_key: self.effective_key(spec.id), base_url: providers::resolve_base_url(spec, &c.base_url) }
+    }
+
+    /// Primary provider first, then the usable fallbacks, in order.
+    pub fn chain(&self) -> Vec<Resolved> {
+        let mut out = vec![self.resolved(&self.provider)];
+        out.extend(self.fallback.iter().filter(|id| self.is_usable(id)).map(|id| self.resolved(id)));
+        out
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub provider: String,
+    pub model: String,
+    pub api_key: String,
+    pub base_url: String,
 }
 
 pub fn is_retired_gemini(model: &str) -> bool {
@@ -192,11 +284,11 @@ mod tests {
     #[test]
     fn retired_gemini_models_are_migrated() {
         let mut cfg = Config::default();
-        cfg.gemini.model = "gemini-2.5-flash".into();
-        assert_eq!(cfg.normalized().gemini.model, DEFAULT_GEMINI_MODEL);
+        cfg.provider_cfg_mut("gemini").model = "gemini-2.5-flash".into();
+        assert_eq!(cfg.normalized().provider_cfg("gemini").model, DEFAULT_GEMINI_MODEL);
         let mut cfg = Config::default();
-        cfg.gemini.model = "gemini-3.5-flash-lite".into();
-        assert_eq!(cfg.normalized().gemini.model, "gemini-3.5-flash-lite");
+        cfg.provider_cfg_mut("gemini").model = "gemini-3.5-flash-lite".into();
+        assert_eq!(cfg.normalized().provider_cfg("gemini").model, "gemini-3.5-flash-lite");
     }
 
     #[test]
@@ -204,5 +296,62 @@ mod tests {
         let cfg = Config { provider: "x".into(), concurrency: 99, ..Default::default() }.normalized();
         assert_eq!(cfg.provider, "gemini");
         assert_eq!(cfg.concurrency, 6);
+        assert_eq!(cfg.preview_px, 768);
+    }
+
+    #[test]
+    fn prices_are_validated() {
+        let mut cfg = Config::default();
+        cfg.prices.insert("m1".into(), Price { input: 0.1, output: 0.4 });
+        cfg.prices.insert("m2".into(), Price { input: -1.0, output: 1.0 });
+        cfg.prices.insert("m3".into(), Price { input: f64::NAN, output: 1.0 });
+        cfg.prices.insert("m4".into(), Price::default());
+        let cfg = cfg.normalized();
+        assert_eq!(cfg.prices.keys().collect::<Vec<_>>(), vec!["m1"]);
+    }
+
+    #[test]
+    fn migrates_v04_config_and_keeps_it_readable_by_v04() {
+        let v04 = r#"{"provider":"anthropic","gemini":{"api_key":"g-key","model":"gemini-3.6-flash"},
+            "openai":{"api_key":"","model":"gpt-4.1"},"anthropic":{"api_key":"a-key","model":"claude-haiku-5-5"},"concurrency":4}"#;
+        let cfg = serde_json::from_str::<Config>(v04).unwrap().normalized();
+        assert_eq!(cfg.provider, "anthropic");
+        assert_eq!(cfg.provider_cfg("gemini").api_key, "g-key");
+        assert_eq!(cfg.provider_cfg("anthropic").model, "claude-haiku-5-5");
+        assert_eq!(cfg.provider_cfg("meta").model, "muse-spark-1.1");
+        assert_eq!(cfg.concurrency, 4);
+        let saved: serde_json::Value = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(saved["anthropic"]["api_key"], "a-key");
+        assert_eq!(saved["providers"]["gemini"]["model"], "gemini-3.6-flash");
+        // Round trip: the map wins over the mirrored legacy fields.
+        let mut again = serde_json::from_value::<Config>(saved).unwrap().normalized();
+        again.provider_cfg_mut("gemini").model = "gemini-4-hydrogen".into();
+        assert_eq!(again.normalized().gemini.unwrap().model, "gemini-4-hydrogen");
+    }
+
+    #[test]
+    fn fallback_chain_is_deduplicated_and_filtered() {
+        let mut cfg = Config { provider: "meta".into(), fallback: vec!["meta".into(), "gemini".into(), "x".into(), "gemini".into(), "ollama".into(), "openai".into()], ..Default::default() };
+        cfg.provider_cfg_mut("meta").api_key = "m".into();
+        cfg.provider_cfg_mut("gemini").api_key = "g".into();
+        let cfg = cfg.normalized();
+        assert_eq!(cfg.fallback, vec!["gemini", "ollama"]);
+        let chain: Vec<_> = cfg.chain().into_iter().map(|r| r.provider).collect();
+        // Ollama needs no key, so it is usable without one.
+        assert_eq!(chain, vec!["meta", "gemini", "ollama"]);
+        assert_eq!(cfg.resolved("meta").base_url, "https://api.meta.ai/v1");
+    }
+
+    #[test]
+    fn custom_endpoint_is_validated() {
+        let mut cfg = Config::default();
+        cfg.provider_cfg_mut("custom").base_url = "javascript:alert(1)".into();
+        cfg.provider_cfg_mut("ollama").base_url = "http://192.168.1.5:11434/v1/".into();
+        cfg.provider_cfg_mut("meta").base_url = "https://evil.example".into();
+        let cfg = cfg.normalized();
+        assert_eq!(cfg.provider_cfg("custom").base_url, "");
+        assert!(!cfg.is_usable("custom"));
+        assert_eq!(cfg.resolved("ollama").base_url, "http://192.168.1.5:11434/v1");
+        assert_eq!(cfg.provider_cfg("meta").base_url, "");
     }
 }
