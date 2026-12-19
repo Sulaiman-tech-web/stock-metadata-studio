@@ -1,4 +1,4 @@
-# Stock Metadata Studio v0.4
+# Stock Metadata Studio v0.5
 
 Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengirimnya ke portal lewat **CSV upload massal** atau **metadata yang ditulis langsung ke file** (IPTC/XMP).
 
@@ -8,7 +8,8 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **Cek kualitas per platform:** skor 0–100 per aset (batas judul/keyword, merek dagang, keyword spam, bentuk tunggal/jamak ganda, kata judul yang belum ada di keyword) ditambah deteksi **judul kembar, keyword ≥80% sama, dan gambar yang sangat mirip** (risiko ditolak sebagai *similar content*).
 - **Batch besar & hemat:** ribuan aset tersimpan di disk (bukan localStorage), pratinjau tidak hilang saat app ditutup, gambar ke AI 768 px (token gambar Gemini ~4× lebih sedikit dibanding 1024 px), **token nyata dari respons API** + estimasi biaya, dan paralel otomatis turun saat kena rate limit.
 - **Edit massal & preset:** tambah/hapus keyword, set kategori atau petunjuk untuk aset yang sedang tampil; simpan pengaturan per niche sebagai preset.
-- **Mode AI Vision** (Gemini, OpenAI, Claude dengan API key Anda sendiri) atau **Mode Lokal** (offline, gratis, tidak melihat gambar).
+- **10 penyedia AI Vision** dengan API key Anda sendiri: Google Gemini, OpenAI, Anthropic Claude, **Meta Muse (Muse Spark)**, OpenRouter, xAI Grok, Mistral, Groq, **Ollama (lokal, gratis)**, dan endpoint kustom OpenAI-compatible (LM Studio, vLLM). Atau **Mode Lokal** (offline, gratis, tidak melihat gambar).
+- **Penyedia cadangan:** pilih hingga 2 cadangan. Bila penyedia utama kena rate limit, kuota habis, down, atau key ditolak, aset otomatis diproses cadangan dan diberi catatan "Dibuat oleh cadangan …".
 - **Aplikasi desktop Windows** (jendela sendiri, installer, Start Menu).
 - Merek dagang (Nike, Disney, iPhone, dll.) otomatis dibuang dari judul, deskripsi, dan keyword, atau diganti istilah umum bila ada (iPhone → smartphone). Untuk aset editorial, ketik ulang manual di editor.
 
@@ -17,8 +18,8 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ### Windows — aplikasi desktop (disarankan)
 Unduh dari halaman Releases / folder `dist`:
 
-- **`StockMetadataStudio-Setup-0.4.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.4.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.5.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.5.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 
@@ -41,6 +42,23 @@ Butuh Rust stable (https://rust-lang.org/tools/install/).
 ```bash
 cargo run --release
 ```
+
+## Penyedia AI
+
+| Penyedia | Model default | Key | Catatan |
+|---|---|---|---|
+| Google Gemini | `gemini-3.8-flash` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Ada kuota gratis |
+| OpenAI | `gpt-4.1-mini` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | |
+| Anthropic Claude | `claude-opus-5-5` | [console.anthropic.com](https://console.anthropic.com/settings/keys) | Haiku 5.5 untuk batch murah |
+| **Meta Muse** | `muse-spark-1.1` | [dev.meta.ai](https://dev.meta.ai) | Meta Model API, `https://api.meta.ai/v1`. Public preview (saat rilis untuk developer di AS) |
+| OpenRouter | `openai/gpt-4.1-mini` | [openrouter.ai/keys](https://openrouter.ai/keys) | Daftar model hanya menampilkan yang menerima gambar |
+| xAI Grok | `grok-4` | [console.x.ai](https://console.x.ai) | |
+| Mistral | `mistral-medium-latest` | [console.mistral.ai](https://console.mistral.ai/api-keys) | |
+| Groq | `meta-llama/llama-4-scout-17b-16e-instruct` | [console.groq.com/keys](https://console.groq.com/keys) | Sangat cepat |
+| Ollama (lokal) | `qwen2.5vl` | tidak perlu | `ollama pull qwen2.5vl`, endpoint bisa diubah |
+| Endpoint kustom | — | opsional | Endpoint OpenAI Chat Completions apa pun |
+
+Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbaru dari API** di Pengaturan AI untuk melihat model yang aktif di akun Anda, lalu **Tes koneksi**. Pilih model yang menerima **input gambar**. Bila endpoint menolak mode JSON (`response_format`), aplikasi otomatis mengulang tanpa mode itu.
 
 ## Alur kerja
 
@@ -95,7 +113,7 @@ cargo run --release
 - Model Gemini yang tersedia: `gemini-4-hydrogen` (terbaru), `gemini-4-carbon`/`gemini-4-neon` (penalaran berat), `gemini-3.8-flash` (**default**), `gemini-3.6-flash`, `gemini-3.5-flash-lite` (paling murah). Tombol **↻ Ambil daftar terbaru dari API** di Pengaturan AI menampilkan semua model ≥ 3.5 yang aktif di akun Anda, termasuk rilis setelah aplikasi ini dibuat. Gemini 1.x/2.x sudah dihentikan Google; config lama yang memakainya otomatis dipindah ke default.
 - Untuk batch ratusan file, pakai model murah: `gemini-3.5-flash-lite`, `gpt-4.1-mini`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-5` (paling akurat, lebih mahal).
 - API key disimpan di file config lokal (Windows: `%APPDATA%\StockMetadataStudio\`; macOS/Linux: folder kerja, izin 0600) dan tidak pernah dikirim balik ke browser. **Jangan bagikan file ini.**
-- Alternatif lewat environment variable: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`.
+- Alternatif lewat environment variable: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `META_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `SMS_CUSTOM_API_KEY`.
 - Server hanya menerima koneksi dari `127.0.0.1`/`localhost` dan menolak request dari situs lain (proteksi DNS rebinding/CSRF).
 - Mode Folder hanya membaca/menulis file yang ditemukan saat pemindaian (dirujuk lewat ID, bukan path dari browser). Hanya JPG/PNG yang pernah ditulis.
 
@@ -108,12 +126,12 @@ cargo run --release
 | `SMS_CONFIG` | Lokasi file pengaturan |
 | `SMS_DATA_DIR` | Lokasi workspace & cache pratinjau (default: `%LOCALAPPDATA%\StockMetadataStudio`, atau `./sms-data` di macOS/Linux) |
 | `SMS_OPENAI_BASE_URL` | Endpoint yang kompatibel dengan OpenAI (OpenRouter, LM Studio, Ollama: `http://localhost:11434/v1`) |
-| `SMS_GEMINI_BASE_URL`, `SMS_ANTHROPIC_BASE_URL` | Override endpoint (proxy/testing) |
+| `SMS_GEMINI_BASE_URL`, `SMS_ANTHROPIC_BASE_URL`, `SMS_META_BASE_URL`, `SMS_OPENROUTER_BASE_URL`, `SMS_XAI_BASE_URL`, `SMS_MISTRAL_BASE_URL`, `SMS_GROQ_BASE_URL`, `SMS_OLLAMA_BASE_URL`, `SMS_CUSTOM_BASE_URL` | Override endpoint per penyedia (proxy/testing) |
 
 ## Pengembangan
 
 ```bash
-cargo test                       # 50 unit test: sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
+cargo test                       # 63 unit test: registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)
@@ -123,7 +141,8 @@ Struktur:
 ```
 src/main.rs          HTTP server (Axum), routing, host guard, settings/workspace/folder/embed API
 src/desktop.rs       Jendela desktop Windows (tao + WebView2), single-instance
-src/ai.rs            Gemini / OpenAI / Claude: prompt, retry+backoff, parsing JSON, token usage
+src/providers.rs     Registry penyedia AI (protokol, endpoint, env, model default)
+src/ai.rs            Klien Gemini / Claude / OpenAI-compatible: prompt, retry+backoff, parsing JSON, token usage
 src/local_engine.rs  Mesin offline berbasis kamus topik
 src/models.rs        Kategori Adobe, opsi, sanitizer (limit, dedup, trademark)
 src/platforms.rs     Batas & catatan per platform (satu tabel untuk CSV, QC, dan UI)
@@ -132,7 +151,7 @@ src/quality.rs       Aturan kualitas per aset + deteksi duplikat (judul, keyword
 src/embed.rs         Baca/tulis IPTC-IIM + XMP di JPEG/PNG (merge, verifikasi, atomic)
 src/library.rs       Pemindaian folder, registri uid→file, cache pratinjau/thumbnail, dHash
 src/storage.rs       Folder data, atomic write, workspace.json
-src/config.rs        Penyimpanan pengaturan (atomic write)
+src/config.rs        Pengaturan per penyedia + rantai cadangan (atomic write, migrasi v0.4)
 web/                 UI (index.html, app.js, style.css — vanilla JS, di-embed ke binary)
 assets/              Ikon & resource Windows (versi, ikon EXE)
 installer/           Skrip installer NSIS

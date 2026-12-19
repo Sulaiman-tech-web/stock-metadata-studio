@@ -23,7 +23,21 @@ const PROVIDERS = {
     ] },
   openai: { label: 'OpenAI', models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o'], link: 'https://platform.openai.com/api-keys', hint: 'Model *-mini cukup untuk metadata.' },
   anthropic: { label: 'Claude', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], link: 'https://console.anthropic.com/settings/keys', hint: 'Opus 5.5 paling akurat; Haiku 5.5 jauh lebih murah untuk batch besar.' },
+  // Penyedia OpenAI-compatible. Daftar di bawah hanya titik awal: tekan "Ambil daftar terbaru"
+  // untuk model yang benar-benar aktif di akun Anda. Pilih model yang menerima input gambar.
+  meta: { label: 'Meta Muse', sub: 'Muse Spark · vision', link: 'https://dev.meta.ai', models: [{ id: 'muse-spark-1.1', note: 'Muse Spark · multimodal (public preview)', group: 'Muse' }],
+    hint: 'Meta Model API (public preview, saat rilis hanya untuk developer di AS). Cek ID model terbaru dengan tombol daftar.' },
+  openrouter: { label: 'OpenRouter', sub: 'Ratusan model, 1 key', link: 'https://openrouter.ai/keys', models: ['openai/gpt-4.1-mini'],
+    hint: 'Satu key untuk banyak penyedia. Daftar dari API hanya menampilkan model yang menerima gambar.' },
+  xai: { label: 'xAI Grok', sub: 'Grok vision', link: 'https://console.x.ai', models: ['grok-4'], hint: 'Pilih model Grok yang mendukung input gambar.' },
+  mistral: { label: 'Mistral', sub: 'Medium / Small vision', link: 'https://console.mistral.ai/api-keys', models: ['mistral-medium-latest', 'mistral-small-latest'], hint: 'Mistral Medium/Small terbaru menerima gambar; Small lebih murah.' },
+  groq: { label: 'Groq', sub: 'Llama 4 · sangat cepat', link: 'https://console.groq.com/keys', models: ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'], hint: 'Inferensi sangat cepat; ada kuota gratis dengan rate limit ketat.' },
+  ollama: { label: 'Ollama', sub: 'Lokal · gratis', link: 'https://ollama.com/search?c=vision', models: ['qwen2.5vl', 'gemma3', 'llama3.2-vision'],
+    hint: 'Berjalan di komputer Anda, tanpa key dan tanpa biaya. Jalankan dulu: ollama pull qwen2.5vl' },
+  custom: { label: 'Kustom', sub: 'LM Studio, vLLM, dll.', link: '', models: [], hint: 'Endpoint apa pun yang kompatibel dengan OpenAI Chat Completions (mis. LM Studio http://localhost:1234/v1).' },
 };
+const SUBS = { gemini: 'Ada kuota gratis', openai: 'GPT vision', anthropic: 'Opus · Sonnet · Haiku' };
+const provLabel = (p) => PROVIDERS[p]?.label || settings?.providers?.[p]?.label || p;
 const PRESET_KEYS = ['language', 'assetType', 'style', 'background', 'keywordTarget', 'titleMax', 'extraKeywords', 'hintTemplate', 'aiGenerated', 'aiModel'];
 const EXTRA_FORMATS = [{ id: 'generic', label: 'Semua kolom (Excel)' }, { id: 'custom', label: 'Template kustom…' }];
 
@@ -315,7 +329,7 @@ async function processItem(item) {
 async function run(targets) {
   if (running) return;
   if (!targets.length) return notify('Tidak ada aset yang perlu diproses. Tambahkan aset atau pilih "Ulangi yang tampil".', 'info');
-  if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].has_key) { openSettings(); return notify('Isi API key dulu, atau pilih mesin Lokal.', 'error'); }
+  if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].usable) { openSettings(); return notify('Lengkapi API key / endpoint dulu, atau pilih mesin Lokal.', 'error'); }
   running = true; stopRequested = false; setRunning(true);
   const total = targets.length; let finished = 0; const queue = [...targets];
   let limit = opts.engine === 'ai' ? (settings?.concurrency || 3) : 8;
@@ -508,7 +522,7 @@ function renderEditor() {
   const er = $('#edError'); er.textContent = item.error; er.className = item.status === 'error' ? 'notice show error' : 'notice';
   $('#edWarns').replaceChildren(...(m.warnings || []).map(w => el('p', { text: '⚠ ' + w })));
   const spent = Object.entries(item.usage || {}).map(([k, u]) => `${k}: ${fmtNum(u.i)} in / ${fmtNum(u.o)} out`).join(' · ');
-  const by = !item.meta ? 'Belum digenerate.' : m.engine === 'local' ? 'Dibuat oleh: mesin lokal' : m.engine === 'file' ? 'Dibaca dari metadata file' : m.engine === 'manual' ? 'Diisi manual' : `Dibuat oleh: ${PROVIDERS[m.engine]?.label || m.engine} · ${m.model}`;
+  const by = !item.meta ? 'Belum digenerate.' : m.engine === 'local' ? 'Dibuat oleh: mesin lokal' : m.engine === 'file' ? 'Dibaca dari metadata file' : m.engine === 'manual' ? 'Diisi manual' : `Dibuat oleh: ${provLabel(m.engine)} · ${m.model}`;
   $('#edEngine').textContent = spent ? `${by} · token: ${spent}` : by;
   const idx = items.indexOf(item); $('#edPos').textContent = `${idx + 1} dari ${items.length}`;
   $('#prevBtn').disabled = idx <= 0; $('#nextBtn').disabled = idx >= items.length - 1;
@@ -686,9 +700,10 @@ function renderEngine() {
     $('#engineText').textContent = 'Mesin lokal · offline'; $('#engineDot').className = 'dot off';
     $('#engineHint').textContent = 'Gratis & offline, tapi tidak melihat gambar: kualitas bergantung pada nama file / petunjuk.';
   } else if (ps) {
-    $('#engineText').textContent = `AI · ${PROVIDERS[p].label} · ${ps.model}${ps.has_key ? '' : ' · key belum diisi'}`;
-    $('#engineDot').className = `dot${ps.has_key ? '' : ' off'}`;
-    $('#engineHint').textContent = ps.has_key ? `AI melihat pratinjau ${settings.preview_px}px lalu menulis judul, deskripsi & keyword. Paralel: ${settings.concurrency}.` : 'API key belum diisi — buka Pengaturan AI.';
+    const fb = (settings.fallback || []).filter(id => settings.providers[id]?.usable).map(provLabel);
+    $('#engineText').textContent = `AI · ${provLabel(p)} · ${ps.model}${ps.usable ? '' : ' · belum siap'}`;
+    $('#engineDot').className = `dot${ps.usable ? '' : ' off'}`;
+    $('#engineHint').textContent = ps.usable ? `AI melihat pratinjau ${settings.preview_px}px lalu menulis judul, deskripsi & keyword. Paralel: ${settings.concurrency}.${fb.length ? ` Cadangan: ${fb.join(' → ')}.` : ''}` : 'API key / endpoint belum diisi — buka Pengaturan AI.';
   }
   updateEstimate();
 }
@@ -697,10 +712,14 @@ function fillProviderFields() {
   renderModelPicker(p, ps.model);
   $('#setKey').value = '';
   const ks = $('#keyState');
-  ks.textContent = ps.has_key ? `✓ Key aktif (${ps.key_hint})${ps.key_source === 'env' ? ' dari environment variable' : ''}` : '✗ Belum ada key';
-  ks.className = `keystate ${ps.has_key ? 'ok' : 'no'}`;
+  ks.textContent = ps.has_key ? `✓ Key aktif (${ps.key_hint})${ps.key_source === 'env' ? ' dari environment variable' : ''}` : ps.key_required ? '✗ Belum ada key' : '○ Key opsional (isi bila server Anda memintanya)';
+  ks.className = `keystate ${ps.has_key || !ps.key_required ? 'ok' : 'no'}`;
   $('#clearKey').disabled = ps.key_source !== 'saved';
-  $('#keyLink').replaceChildren(document.createTextNode('Dapatkan key: '), el('a', { href: PROVIDERS[p].link, target: '_blank', rel: 'noreferrer', text: PROVIDERS[p].link.replace('https://', '') + ' ↗' }));
+  const link = PROVIDERS[p]?.link;
+  $('#keyLink').replaceChildren(...(link ? [document.createTextNode(ps.key_required ? 'Dapatkan key: ' : 'Info: '), el('a', { href: link, target: '_blank', rel: 'noreferrer', text: link.replace('https://', '') + ' ↗' })] : []));
+  $('#baseField').classList.toggle('hidden', !ps.custom_base);
+  $('#setBase').value = ps.base_url || ''; $('#setBase').placeholder = ps.default_base_url || 'http://localhost:1234/v1';
+  renderFallback();
   fillPrice();
 }
 function fillPrice() {
@@ -709,10 +728,32 @@ function fillPrice() {
 }
 const liveModels = {};
 const currentProvider = () => $('input[name=provider]:checked')?.value || 'gemini';
-const normModel = (m, p) => typeof m === 'string' ? { id: m, note: '', group: PROVIDERS[p].label } : m;
+const normModel = (m, p) => typeof m === 'string' ? { id: m, note: '', group: provLabel(p) } : m;
+const curatedModels = (p) => (PROVIDERS[p]?.models || []).map(m => normModel(m, p));
+function renderProviderCards() {
+  const order = settings.order || Object.keys(settings.providers);
+  $('#provList').replaceChildren(...order.map(id => {
+    const ps = settings.providers[id];
+    const input = el('input', { type: 'radio', name: 'provider', value: id });
+    input.addEventListener('change', fillProviderFields);
+    const status = ps.usable ? ' ✓' : '';
+    return el('label', {}, input, el('span', {}, document.createTextNode(provLabel(id) + status), el('small', { text: PROVIDERS[id]?.sub || SUBS[id] || '' })));
+  }));
+}
+function renderFallback() {
+  const p = currentProvider(), max = settings.max_fallbacks || 2, chosen = (settings.fallback || []).filter(id => id !== p);
+  const order = (settings.order || Object.keys(settings.providers)).filter(id => id !== p);
+  $('#fallbackList').replaceChildren(...Array.from({ length: max }, (_, i) => {
+    const sel = el('select', { 'aria-label': `Cadangan ${i + 1}` }, el('option', { value: '', text: `Cadangan ${i + 1}: — tidak ada —` }),
+      ...order.map(id => el('option', { value: id, text: `Cadangan ${i + 1}: ${provLabel(id)} · ${settings.providers[id].model}${settings.providers[id].usable ? '' : ' (belum siap)'}` })));
+    sel.value = chosen[i] || ''; sel.dataset.fallback = String(i);
+    return sel;
+  }));
+}
+const chosenFallback = () => [...new Set($$('#fallbackList select').map(s => s.value).filter(Boolean))];
 const familyVersion = (id) => { const v = parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1]); return isNaN(v) ? null : v; };
 function renderModelPicker(p, chosen) {
-  const sel = $('#setModelPick'), curated = PROVIDERS[p].models.map(m => normModel(m, p));
+  const sel = $('#setModelPick'), curated = curatedModels(p);
   const known = new Set(curated.map(m => m.id));
   const groups = new Map();
   const add = (g, m) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); };
@@ -725,29 +766,33 @@ function renderModelPicker(p, chosen) {
   const inList = [...sel.options].some(o => o.value === chosen);
   sel.value = inList ? chosen : '__custom';
   $('#setModel').value = chosen; $('#setModel').classList.toggle('hidden', inList);
-  $('#fetchModels').classList.toggle('hidden', p !== 'gemini');
+  $('#fetchModels').classList.toggle('hidden', !settings.providers[p]?.list_models);
   updateModelHint();
 }
 function updateModelHint() {
   const p = currentProvider(), id = $('#setModel').value.trim();
-  const m = PROVIDERS[p].models.map(x => normModel(x, p)).find(x => x.id === id);
+  const m = curatedModels(p).find(x => x.id === id);
   let warn = '';
   if (m && /Deprecated/.test(m.note)) warn = ' ⚠ Model ini deprecated: Google mengalihkan permintaan otomatis — sebaiknya pilih penggantinya.';
   const v = p === 'gemini' ? familyVersion(id) : null;
   if (v !== null && v < 3) warn = ' ⚠ Gemini 1.x/2.x sudah dihentikan Google; permintaan akan gagal.';
-  $('#modelHint').textContent = PROVIDERS[p].hint + warn;
+  $('#modelHint').textContent = (PROVIDERS[p]?.hint || '') + warn;
 }
 function openSettings() {
   if (!settings) return;
+  renderProviderCards();
   $(`input[name=provider][value=${settings.provider}]`).checked = true; $('#setConc').value = settings.concurrency; $('#setPreview').value = String(settings.preview_px || 768);
   fillProviderFields(); $('#setNotice').className = 'notice'; openModal('#settingsModal'); $('#setModelPick').focus();
 }
 async function saveSettings(extra = {}) {
   const p = currentProvider(); const model = $('#setModel').value.trim();
   const pin = parseFloat($('#setPriceIn').value), pout = parseFloat($('#setPriceOut').value);
-  const body = { provider: p, concurrency: +$('#setConc').value || 3, preview_px: +$('#setPreview').value || 768, [p]: { model, api_key: $('#setKey').value.trim(), ...extra } };
+  const prov = { model, api_key: $('#setKey').value.trim(), ...extra };
+  if (settings.providers[p]?.custom_base) prov.base_url = $('#setBase').value.trim();
+  const body = { provider: p, fallback: chosenFallback(), concurrency: +$('#setConc').value || 3, preview_px: +$('#setPreview').value || 768, providers: { [p]: prov } };
   if (model) body.price = { model, input: isFinite(pin) ? pin : 0, output: isFinite(pout) ? pout : 0 };
   settings = await api('/api/settings', body);
+  renderProviderCards(); $(`input[name=provider][value=${p}]`).checked = true;
   fillProviderFields(); renderEngine(); renderUsage();
 }
 
@@ -867,7 +912,6 @@ function wire() {
 
   // settings
   $('#openSettings').addEventListener('click', openSettings);
-  $$('input[name=provider]').forEach(r => r.addEventListener('change', fillProviderFields));
   $('#setModelPick').addEventListener('change', e => {
     const custom = e.target.value === '__custom'; $('#setModel').classList.toggle('hidden', !custom);
     if (custom) { $('#setModel').value = ''; $('#setModel').focus(); } else $('#setModel').value = e.target.value;
@@ -877,12 +921,13 @@ function wire() {
   $('#fetchModels').addEventListener('click', async () => {
     const b = $('#fetchModels'); b.disabled = true; b.textContent = 'Mengambil…';
     try {
-      if ($('#setKey').value.trim()) await saveSettings(); // a freshly pasted key must be saved before listing
-      const r = await api('/api/models');
-      // "Mulai dari 3.5": hide older families; unknown naming schemes are kept so future models still show.
-      liveModels.gemini = r.models.filter(m => { const v = familyVersion(m.id); return v === null || v >= 3.5; });
-      renderModelPicker('gemini', $('#setModel').value.trim());
-      notify(`${liveModels.gemini.length} model Gemini (≥ 3.5) tersedia di akun Anda.`, 'success', '#setNotice');
+      const p = currentProvider();
+      if ($('#setKey').value.trim() || !$('#baseField').classList.contains('hidden')) await saveSettings(); // a fresh key/endpoint must be saved before listing
+      const r = await api(`/api/models?provider=${encodeURIComponent(p)}`);
+      // Gemini "mulai dari 3.5": hide older families; unknown naming schemes are kept so future models still show.
+      liveModels[p] = p === 'gemini' ? r.models.filter(m => { const v = familyVersion(m.id); return v === null || v >= 3.5; }) : r.models;
+      renderModelPicker(p, $('#setModel').value.trim());
+      notify(`${liveModels[p].length} model ${provLabel(p)}${p === 'gemini' ? ' (≥ 3.5)' : ''} tersedia.${p !== 'gemini' ? ' Pastikan model yang dipilih menerima input gambar.' : ''}`, 'success', '#setNotice');
     } catch (e) { notify(e.message, 'error', '#setNotice'); }
     finally { b.disabled = false; b.textContent = '↻ Ambil daftar terbaru dari API'; }
   });
@@ -890,7 +935,7 @@ function wire() {
   $('#clearKey').addEventListener('click', async () => { if (!confirm('Hapus API key tersimpan untuk penyedia ini?')) return; try { await saveSettings({ clear_key: true, api_key: '' }); notify('API key dihapus.', 'success', '#setNotice'); } catch (e) { notify(e.message, 'error', '#setNotice'); } });
   $('#testBtn').addEventListener('click', async () => {
     const b = $('#testBtn'); b.disabled = true; b.textContent = 'Menguji…';
-    try { await saveSettings(); const r = await api('/api/settings/test', {}); notify(`Berhasil ✓ ${PROVIDERS[r.provider].label} · ${r.model} menjawab: "${r.sample_title}"`, 'success', '#setNotice'); }
+    try { await saveSettings(); const r = await api('/api/settings/test', {}); notify(`Berhasil ✓ ${provLabel(r.provider)} · ${r.model} menjawab: "${r.sample_title}"`, 'success', '#setNotice'); }
     catch (e) { notify(e.message, 'error', '#setNotice'); }
     finally { b.disabled = false; b.textContent = 'Tes koneksi'; }
   });
@@ -916,7 +961,7 @@ async function init() {
   if (items.length) selected = items[0].uid;
   wire(); onOptsChanged();
   renderAll();
-  if (!settings.providers[settings.provider].has_key && opts.engine === 'ai' && !localStorage.getItem('sms.v2.seenSettings')) { localStorage.setItem('sms.v2.seenSettings', '1'); setTimeout(openSettings, 300); }
+  if (!settings.providers[settings.provider].usable && opts.engine === 'ai' && !localStorage.getItem('sms.v2.seenSettings')) { localStorage.setItem('sms.v2.seenSettings', '1'); setTimeout(openSettings, 300); }
   if (migrated) notify(`${items.length} aset dari versi sebelumnya dipindahkan ke penyimpanan baru. Pratinjau lama tidak tersimpan — seret ulang file bila ingin AI menganalisis gambarnya.`, 'info');
   if (items.some(i => i.source === 'folder' && ((i.hasPreview && !i.dhash) || (i.needsBrowserPreview && !i.hasPreview)))) prepareFolderPreviews();
 }

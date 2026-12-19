@@ -1,6 +1,6 @@
 [package]
 name = "stock_metadata_studio"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "Local metadata studio for microstock contributors: AI vision (bring your own key) + offline rule engine"
 license = "MIT"
