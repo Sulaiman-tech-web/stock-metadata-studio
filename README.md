@@ -127,11 +127,12 @@ Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbar
 | `SMS_DATA_DIR` | Lokasi workspace & cache pratinjau (default: `%LOCALAPPDATA%\StockMetadataStudio`, atau `./sms-data` di macOS/Linux) |
 | `SMS_OPENAI_BASE_URL` | Endpoint yang kompatibel dengan OpenAI (OpenRouter, LM Studio, Ollama: `http://localhost:11434/v1`) |
 | `SMS_GEMINI_BASE_URL`, `SMS_ANTHROPIC_BASE_URL`, `SMS_META_BASE_URL`, `SMS_OPENROUTER_BASE_URL`, `SMS_XAI_BASE_URL`, `SMS_MISTRAL_BASE_URL`, `SMS_GROQ_BASE_URL`, `SMS_OLLAMA_BASE_URL`, `SMS_CUSTOM_BASE_URL` | Override endpoint per penyedia (proxy/testing) |
+| `SMS_GHOSTSCRIPT` | Lokasi `gswin64c.exe`/`gs` bila tidak ada di PATH atau `C:\Program Files\gs` |
 
 ## Pengembangan
 
 ```bash
-cargo test                       # 67 unit test: thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
+cargo test                       # 70 unit test: Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)
@@ -141,6 +142,7 @@ Struktur:
 ```
 src/main.rs          HTTP server (Axum), routing, host guard, settings/workspace/folder/embed API
 src/desktop.rs       Jendela desktop Windows (tao + WebView2), single-instance
+src/ghostscript.rs   Render EPS/AI lewat Ghostscript yang terpasang (opsional)
 src/thumbnail.rs     Thumbnail tersemat di EPS/AI (XMP, header DOS EPS)
 src/providers.rs     Registry penyedia AI (protokol, endpoint, env, model default)
 src/ai.rs            Klien Gemini / Claude / OpenAI-compatible: prompt, retry+backoff, parsing JSON, token usage
@@ -161,7 +163,7 @@ installer/           Skrip installer NSIS
 ## Batasan
 
 - AI bisa salah. Tinjau setiap judul dan keyword sebelum submit; akurasi metadata adalah tanggung jawab kontributor.
-- EPS/AI tanpa JPG pratinjau: aplikasi memakai thumbnail yang tersemat di file (XMP dari Illustrator, atau pratinjau TIFF di header EPS). Resolusinya rendah (biasanya ±256 px), jadi JPG bernama sama tetap lebih akurat dan otomatis menggantikannya bila diseret belakangan. File tanpa thumbnail tersemat hanya dianalisis dari nama file/petunjuk. Metadata tidak ditulis ke EPS/AI/SVG/video (pakai CSV).
+- EPS/AI tanpa JPG pratinjau: bila **Ghostscript** terpasang ([ghostscript.com](https://ghostscript.com/releases/gsdnld.html), gratis; tidak dibundel karena lisensi AGPL), file dirender penuh 1024 px. AI harus disimpan dengan opsi *Create PDF Compatible File* (default Illustrator). Tanpa Ghostscript, aplikasi memakai thumbnail yang tersemat di file (XMP dari Illustrator, atau pratinjau TIFF di header EPS). Resolusinya rendah (biasanya ±256 px), jadi JPG bernama sama tetap lebih akurat dan otomatis menggantikannya bila diseret belakangan. File tanpa thumbnail tersemat hanya dianalisis dari nama file/petunjuk. Metadata tidak ditulis ke EPS/AI/SVG/video (pakai CSV).
 - Format yang tidak bisa dibaca WebView2/browser (mis. TIFF) dikirim utuh ke server lokal untuk dibuat pratinjaunya (maks. 200 MB per file).
 - Hasil v0.3 di aplikasi yang sama dipindahkan otomatis ke penyimpanan baru saat pertama dibuka (metadata saja; pratinjau lama memang tidak pernah disimpan).
 - Aset dari drag & drop tidak bisa diberi metadata ke file karena browser tidak memberi lokasi file aslinya; pakai Mode Folder.

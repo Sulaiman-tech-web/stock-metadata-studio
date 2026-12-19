@@ -178,7 +178,7 @@ async function uploadSource(item, file) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || (res.status === 413 ? 'File terlalu besar untuk dibuat pratinjau.' : `HTTP ${res.status}`));
   item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewError = '';
-  item.previewFrom = VECTOR_EXT.includes(extOf(file.name)) ? 'embedded' : 'server';
+  item.previewFrom = data.source === 'image' ? 'server' : (data.source || 'server'); // or ghostscript / embedded
 }
 
 // ------------------------------------------------------------------ adding assets
@@ -280,7 +280,7 @@ async function prepareFolderPreviews() {
         const r = await api('/api/assets/ensure', { uids: chunk.map(i => i.uid) });
         for (const it of chunk) {
           const res = r.results[it.uid];
-          if (res?.ok) { it.dhash = res.dhash || ''; } else if (res) { it.hasPreview = false; it.previewError = res.error; }
+          if (res?.ok) { it.dhash = res.dhash || ''; if (res.source) it.previewFrom = res.source === 'image' ? 'server' : res.source; } else if (res) { it.hasPreview = false; it.previewError = res.error; }
         }
       } catch (e) { console.warn(e); break; }
       persist();
@@ -330,7 +330,7 @@ async function processItem(item) {
       meta.warnings = meta.warnings.filter(w => !/text only|hanya membaca teks/i.test(w));
       meta.warnings.unshift(noPreviewReason(item));
     } else if (opts.engine === 'ai' && item.previewFrom === 'embedded') {
-      meta.warnings.unshift('AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama.');
+      meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
     }
     addUsage(item, meta);
     item.meta = meta; item.status = 'done'; item.retries = 0;
@@ -347,7 +347,7 @@ async function processItem(item) {
 }
 function noPreviewReason(item) {
   const ext = extOf(item.filename);
-  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${ext.toUpperCase()} ini tidak punya pratinjau tersemat. Seret juga JPG bernama sama (${stemOf(item.filename)}.jpg) lalu ↻ Ulangi.`;
+  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu ↻ Ulangi.`;
   if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
   return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
 }
@@ -743,6 +743,7 @@ function fillProviderFields() {
   const link = PROVIDERS[p]?.link;
   $('#keyLink').replaceChildren(...(link ? [document.createTextNode(ps.key_required ? 'Dapatkan key: ' : 'Info: '), el('a', { href: link, target: '_blank', rel: 'noreferrer', text: link.replace('https://', '') + ' ↗' })] : []));
   $('#baseField').classList.toggle('hidden', !ps.custom_base);
+  renderGhostscript();
   $('#setBase').value = ps.base_url || ''; $('#setBase').placeholder = ps.default_base_url || 'http://localhost:1234/v1';
   renderFallback();
   fillPrice();
@@ -764,6 +765,14 @@ function renderProviderCards() {
     const status = ps.usable ? ' ✓' : '';
     return el('label', {}, input, el('span', {}, document.createTextNode(provLabel(id) + status), el('small', { text: PROVIDERS[id]?.sub || SUBS[id] || '' })));
   }));
+}
+function renderGhostscript() {
+  const gs = settings.ghostscript, box = $('#gsState');
+  box.className = `keystate ${gs ? 'ok' : 'no'}`;
+  box.replaceChildren(gs
+    ? document.createTextNode(`✓ Ghostscript ${gs.version} terdeteksi — EPS/AI dirender penuh (1024 px).`)
+    : el('span', {}, document.createTextNode('○ Ghostscript tidak ditemukan — EPS/AI memakai thumbnail tersemat (±256 px). Pasang dari '),
+        el('a', { href: 'https://ghostscript.com/releases/gsdnld.html', target: '_blank', rel: 'noreferrer', text: 'ghostscript.com ↗' }), document.createTextNode(' lalu buka ulang aplikasi.')));
 }
 function renderFallback() {
   const p = currentProvider(), max = settings.max_fallbacks || 2, chosen = (settings.fallback || []).filter(id => id !== p);

@@ -226,21 +226,43 @@ pub struct Cache {
 #[derive(Debug)]
 pub struct PreviewInfo {
     pub dhash: String,
+    /// "image" (decoded file), "ghostscript" (rendered vector), "embedded" (thumbnail in EPS/AI).
+    pub source: &'static str,
 }
 
-/// Raster decode, else an embedded vector thumbnail.
-fn decode_any(bytes: &[u8]) -> Result<DynamicImage, String> {
-    match image::load_from_memory(bytes) {
-        Ok(img) => Ok(img),
-        Err(e) => crate::thumbnail::extract(bytes).ok_or_else(|| {
-            let ps = bytes.starts_with(b"%!PS") || bytes.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) || bytes.starts_with(b"%PDF");
-            if ps {
-                "File EPS/AI ini tidak punya pratinjau tersemat. Seret juga JPG bernama sama.".to_string()
-            } else {
-                format!("Format gambar tidak bisa dibaca: {e}")
-            }
+fn is_vector_bytes(b: &[u8]) -> bool {
+    b.starts_with(b"%!PS") || b.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) || b.starts_with(b"%PDF")
+}
+
+// Facts only: the UI adds what to do (companion JPG, Ghostscript) based on what is installed.
+const NO_VECTOR_PREVIEW: &str = "File EPS/AI ini tidak punya pratinjau tersemat.";
+
+/// EPS/AI: full render through Ghostscript when installed, else the embedded thumbnail.
+/// `render` is only called when Ghostscript was found.
+fn vector_preview(bytes: &[u8], render: impl FnOnce() -> Result<DynamicImage, String>) -> Result<(DynamicImage, &'static str), String> {
+    let gs_err = if crate::ghostscript::info().is_some() && !crate::ghostscript::lacks_pdf_content(bytes) {
+        match render() {
+            Ok(img) => return Ok((img, "ghostscript")),
+            Err(e) => Some(e),
+        }
+    } else {
+        None
+    };
+    match crate::thumbnail::extract(bytes) {
+        Some(img) => Ok((img, "embedded")),
+        None => Err(match gs_err {
+            Some(e) => format!("{e} File juga tidak punya pratinjau tersemat."),
+            None => NO_VECTOR_PREVIEW.to_string(),
         }),
     }
+}
+
+/// Raster decode; PostScript/PDF bytes go through `vector_preview`.
+fn decode_any(bytes: &[u8]) -> Result<(DynamicImage, &'static str), String> {
+    if is_vector_bytes(bytes) {
+        return vector_preview(bytes, || crate::ghostscript::render_bytes(bytes, PREVIEW_PX));
+    }
+    image::load_from_memory(bytes).map(|img| (img, "image")).map_err(|e| format!("Format gambar tidak bisa dibaca: {e}"))
 }
 
 impl Cache {
@@ -262,14 +284,14 @@ impl Cache {
         self.preview_path(uid).is_some_and(|p| p.exists())
     }
 
-    fn store(&self, uid: &str, img: &DynamicImage) -> Result<PreviewInfo, String> {
+    fn store(&self, uid: &str, img: &DynamicImage, source: &'static str) -> Result<PreviewInfo, String> {
         let path = self.preview_path(uid).ok_or("ID aset tidak valid.")?;
         let preview = fit(img, PREVIEW_PX);
         write_atomic(&path, &encode_jpeg(&preview, 85)?).map_err(|e| format!("Gagal menyimpan pratinjau: {e}"))?;
         if let Some(t) = self.thumb_path(uid) {
             let _ = std::fs::remove_file(t); // regenerate from the new preview on next request
         }
-        Ok(PreviewInfo { dhash: dhash_hex(&preview) })
+        Ok(PreviewInfo { dhash: dhash_hex(&preview), source })
     }
 
     /// Store a browser-rendered preview (JPEG/PNG/WEBP bytes). Blocking.
@@ -278,7 +300,7 @@ impl Cache {
             return Err("Pratinjau terlalu besar (maks. 8 MB).".into());
         }
         let img = image::load_from_memory(bytes).map_err(|e| format!("Pratinjau bukan gambar yang valid: {e}"))?;
-        self.store(uid, &img)
+        self.store(uid, &img, "image")
     }
 
     /// Store a preview from an original file the browser could not decode: a raster format the
@@ -287,8 +309,8 @@ impl Cache {
         if bytes.len() > MAX_SOURCE_BYTES {
             return Err("File terlalu besar untuk dibuat pratinjau (maks. 200 MB).".into());
         }
-        let img = decode_any(bytes)?;
-        self.store(uid, &img)
+        let (img, source) = decode_any(bytes)?;
+        self.store(uid, &img, source)
     }
 
     /// Build the preview from a file on disk (folder mode). Blocking; can take ~1 s on 50 MP.
@@ -300,8 +322,8 @@ impl Cache {
                 return Err(format!("{name} terlalu besar untuk dicari pratinjaunya (maks. 200 MB)."));
             }
             let bytes = std::fs::read(path).map_err(|e| format!("Tidak bisa membuka {name}: {e}"))?;
-            let img = crate::thumbnail::extract(&bytes).ok_or_else(|| format!("{name} tidak punya pratinjau tersemat. Simpan JPG bernama sama di folder yang sama."))?;
-            return self.store(uid, &img);
+            let (img, source) = vector_preview(&bytes, || crate::ghostscript::render(path, PREVIEW_PX)).map_err(|e| format!("{name}: {e}"))?;
+            return self.store(uid, &img, source);
         }
         let reader = image::ImageReader::open(path).map_err(|e| format!("Tidak bisa membuka {}: {e}", path.display()))?;
         let img = reader
@@ -309,7 +331,7 @@ impl Cache {
             .map_err(|e| e.to_string())?
             .decode()
             .map_err(|e| format!("Gagal membaca gambar {name}: {e}"))?;
-        self.store(uid, &img)
+        self.store(uid, &img, "image")
     }
 
     /// dHash of an existing preview (for duplicate detection after a restart).
@@ -474,7 +496,7 @@ mod tests {
                 assert!(r.is_ok(), "{r:?}");
                 assert!(cache.has_preview(uid));
             } else {
-                assert!(r.unwrap_err().contains("tidak punya pratinjau tersemat"));
+                assert!(r.unwrap_err().contains("pratinjau tersemat"));
             }
         }
         // Browser-undecodable uploads: TIFF bytes, EPS bytes, and garbage.
@@ -482,7 +504,8 @@ mod tests {
         gradient(300, 200, true).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
         assert!(cache.store_source("t0001", &tiff.into_inner()).is_ok());
         assert!(cache.store_source("e0001", &xmp_eps(&gradient(256, 200, true))).is_ok());
-        assert!(cache.store_source("g0001", b"%!PS-Adobe-3.0 EPSF-3.0").unwrap_err().contains("JPG bernama sama"));
+        // Empty PostScript: Ghostscript (if installed) renders nothing and there is no thumbnail.
+        assert!(cache.store_source("g0001", b"%!PS-Adobe-3.0 EPSF-3.0").unwrap_err().contains("pratinjau tersemat"));
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -7,6 +7,7 @@ mod config;
 mod desktop;
 mod embed;
 mod export;
+mod ghostscript;
 mod library;
 mod local_engine;
 mod models;
@@ -164,6 +165,7 @@ fn settings_view(cfg: &config::Config) -> serde_json::Value {
         "preview_px": cfg.preview_px,
         "prices": cfg.prices,
         "order": providers::PROVIDERS.iter().map(|p| p.id).collect::<Vec<_>>(),
+        "ghostscript": ghostscript::info(),
         "providers": list,
     })
 }
@@ -342,7 +344,7 @@ async fn folder_pick() -> Response {
 }
 
 /// Make sure a folder-mode asset has a cached preview. Returns its dHash when it was built now.
-async fn ensure_preview(state: &Shared, uid: &str) -> Result<Option<String>, String> {
+async fn ensure_preview(state: &Shared, uid: &str) -> Result<Option<library::PreviewInfo>, String> {
     if !storage::valid_uid(uid) {
         return Err("ID aset tidak valid.".into());
     }
@@ -363,7 +365,7 @@ async fn ensure_preview(state: &Shared, uid: &str) -> Result<Option<String>, Str
     }
     let cache = state.cache.clone();
     let uid = uid.to_string();
-    tokio::task::spawn_blocking(move || cache.store_from_file(&uid, &src)).await.map_err(|_| "Tugas latar belakang gagal.".to_string())?.map(|info| Some(info.dhash))
+    tokio::task::spawn_blocking(move || cache.store_from_file(&uid, &src)).await.map_err(|_| "Tugas latar belakang gagal.".to_string())?.map(Some)
 }
 
 #[derive(Deserialize)]
@@ -381,7 +383,7 @@ async fn assets_ensure(State(state): State<Shared>, Json(req): Json<EnsureReques
         let st = state.clone();
         async move {
             let r = match ensure_preview(&st, &uid).await {
-                Ok(Some(dhash)) => json!({ "ok": true, "dhash": dhash }),
+                Ok(Some(info)) => json!({ "ok": true, "dhash": info.dhash, "source": info.source }),
                 Ok(None) => {
                     let cache = st.cache.clone();
                     let u = uid.clone();
@@ -463,7 +465,7 @@ async fn asset_source_upload(State(state): State<Shared>, UrlPath(uid): UrlPath<
     };
     let cache = state.cache.clone();
     match blocking(move || cache.store_source(&uid, &body)).await {
-        Ok(Ok(info)) => Json(json!({ "ok": true, "dhash": info.dhash })).into_response(),
+        Ok(Ok(info)) => Json(json!({ "ok": true, "dhash": info.dhash, "source": info.source })).into_response(),
         Ok(Err(e)) => err(StatusCode::UNPROCESSABLE_ENTITY, e),
         Err(r) => r,
     }
@@ -777,6 +779,8 @@ fn startup_gc(workspace: &storage::Workspace, cache: &library::Cache, registry: 
 
 /// Run the HTTP server until Ctrl+C (or until the process exits, in desktop mode).
 async fn serve(listener: tokio::net::TcpListener, port: u16) {
+    // Probe for Ghostscript off the request path (it runs `gs --version` once).
+    tokio::task::spawn_blocking(ghostscript::info);
     let config_path = config::config_path();
     let cfg = config::load(&config_path);
     let data_dir = storage::data_dir();
