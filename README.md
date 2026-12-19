@@ -10,6 +10,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **Edit massal & preset:** tambah/hapus keyword, set kategori atau petunjuk untuk aset yang sedang tampil; simpan pengaturan per niche sebagai preset.
 - **Mode AI Vision** (Gemini, OpenAI, Claude dengan API key Anda sendiri) atau **Mode Lokal** (offline, gratis, tidak melihat gambar).
 - **Aplikasi desktop Windows** (jendela sendiri, installer, Start Menu).
+- Merek dagang (Nike, Disney, iPhone, dll.) otomatis dibuang dari judul, deskripsi, dan keyword, atau diganti istilah umum bila ada (iPhone → smartphone). Untuk aset editorial, ketik ulang manual di editor.
 
 ## Cara menjalankan
 
