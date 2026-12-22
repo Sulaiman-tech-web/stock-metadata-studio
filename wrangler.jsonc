@@ -1,0 +1,10 @@
+{
+  // Cloudflare Workers (static assets only): serves the web version from dist/web.
+  // Do not point this at web/, which is the desktop UI and needs the local Rust server.
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "stock-metadata-studio",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "build": { "command": "bash scripts/build-cloudflare.sh" },
+  "assets": { "directory": "./dist/web" }
+}

@@ -60,6 +60,8 @@ python3 -m http.server -d dist/web 8080    # buka http://localhost:8080
 ```
 `dist/web` bisa di-host di mana saja (GitHub Pages, Cloudflare Pages, Netlify). Workflow `.github/workflows/web.yml` membangun dan menguji setiap PR, lalu men-deploy ke **GitHub Pages** setiap kali `main` berubah. Aktifkan sekali di *Settings → Pages → Source: GitHub Actions*. `webapp/_headers` memberi header keamanan (CSP, anti-iframe) di Cloudflare Pages/Netlify. Di GitHub Pages, CSP dipasang lewat tag `<meta>`.
 
+**Cloudflare Workers:** hubungkan repo ini dengan deploy command `npx wrangler deploy` dan build command kosong. `wrangler.jsonc` menjalankan `scripts/build-cloudflare.sh`, lalu men-deploy `dist/web`. Jangan men-deploy folder `web/`: itu UI desktop yang butuh server lokal.
+
 ## Penyedia AI
 
 | Penyedia | Model default | Key | Catatan |
