@@ -203,17 +203,35 @@ fn api_error_message(body: &Value, fallback: &str) -> String {
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn send_error(e: &reqwest::Error, provider_label: &str) -> String {
+    if e.is_timeout() {
+        format!("{provider_label}: waktu habis menunggu respons.")
+    } else if e.is_connect() {
+        format!("{provider_label}: tidak dapat terhubung. Periksa koneksi internet / proxy.")
+    } else {
+        format!("{provider_label}: gagal mengirim permintaan ({e}).")
+    }
+}
+
+/// In the browser a failed fetch hides its cause: offline, DNS, or a provider that does not allow
+/// calls from web pages (CORS). The last one cannot be fixed from the page.
+#[cfg(target_arch = "wasm32")]
+fn send_error(e: &reqwest::Error, provider_label: &str) -> String {
+    format!(
+        "{provider_label}: tidak dapat terhubung dari browser ({e}). Periksa koneksi internet. Bila koneksi normal, penyedia ini mungkin menolak akses langsung dari website (CORS): pilih penyedia lain atau pakai aplikasi desktop."
+    )
+}
+
+async fn sleep(d: Duration) {
+    #[cfg(not(target_arch = "wasm32"))]
+    tokio::time::sleep(d).await;
+    #[cfg(target_arch = "wasm32")]
+    gloo_timers::future::sleep(d).await;
+}
+
 async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result<Value, AiError> {
-    let resp = req.send().await.map_err(|e| {
-        let msg = if e.is_timeout() {
-            format!("{provider_label}: waktu habis menunggu respons.")
-        } else if e.is_connect() {
-            format!("{provider_label}: tidak dapat terhubung. Periksa koneksi internet / proxy.")
-        } else {
-            format!("{provider_label}: gagal mengirim permintaan ({e}).")
-        };
-        AiError::new(None, msg)
-    })?;
+    let resp = req.send().await.map_err(|e| AiError::new(None, send_error(&e, provider_label)))?;
     let status = resp.status();
     let wait = retry_after(resp.headers());
     let body: Value = resp.json().await.unwrap_or(Value::Null);
@@ -477,6 +495,10 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
         .post(format!("{}/messages", job.base_url))
         .header("x-api-key", job.api_key)
         .header("anthropic-version", "2026-10-21");
+    // Anthropic only answers browser requests that opt in (the key is the user's own).
+    if cfg!(target_arch = "wasm32") {
+        req = req.header("anthropic-dangerous-direct-browser-access", "true");
+    }
     if anthropic_supports_fallbacks(model) {
         body["fallbacks"] = json!("default");
         req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
@@ -561,10 +583,89 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
             }
             Err(err) if err.retryable && attempt < 3 => {
                 let backoff = err.retry_after.unwrap_or(Duration::from_millis(1500 * 2u64.pow(attempt - 1)));
-                tokio::time::sleep(backoff).await;
+                sleep(backoff).await;
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+/// Errors after which another provider may succeed: rate limits, outages, network problems,
+/// and account problems (bad key, no access to the model, unknown model).
+pub fn should_fall_back(e: &AiError) -> bool {
+    e.retryable || matches!(e.status, Some(401..=404))
+}
+
+/// Try the primary provider, then each fallback. The first error is reported if all fail,
+/// because it describes the provider the user chose.
+pub async fn generate_with_fallback(
+    http: &reqwest::Client,
+    chain: &[crate::config::Resolved],
+    image: Option<ImageInput<'_>>,
+    hint: &str,
+    filename: &str,
+    options: &Options,
+) -> Result<Metadata, AiError> {
+    let mut first_err: Option<(String, AiError)> = None;
+    for (i, r) in chain.iter().enumerate() {
+        let job = AiJob {
+            provider: &r.provider,
+            base_url: &r.base_url,
+            model: &r.model,
+            api_key: &r.api_key,
+            image: image.as_ref().map(|img| ImageInput { mime: img.mime, data_b64: img.data_b64 }),
+            hint,
+            filename,
+            options,
+        };
+        match generate(http, &job).await {
+            Ok(mut meta) => {
+                if let Some((failed, e)) = &first_err {
+                    let label = providers::spec(&r.provider).label;
+                    let why: String = e.message.chars().take(160).collect();
+                    meta.warnings.insert(
+                        0,
+                        if options.is_id() {
+                            format!("Dibuat oleh cadangan {label} karena {failed} gagal: {why}")
+                        } else {
+                            format!("Made by fallback {label} because {failed} failed: {why}")
+                        },
+                    );
+                }
+                return Ok(meta);
+            }
+            Err(e) => {
+                let more = i + 1 < chain.len() && should_fall_back(&e);
+                if first_err.is_none() {
+                    first_err = Some((providers::spec(&r.provider).label.to_string(), e));
+                } else if let Some((_, first)) = first_err.as_mut() {
+                    let label = providers::spec(&r.provider).label;
+                    first.message.push_str(&format!(" · Cadangan {label} juga gagal: {}", e.message.chars().take(160).collect::<String>()));
+                }
+                if !more {
+                    break;
+                }
+            }
+        }
+    }
+    Err(first_err.map(|(_, e)| e).unwrap_or_else(|| AiError::fatal("Tidak ada penyedia AI yang dikonfigurasi.")))
+}
+
+/// Cheap connectivity check for the settings dialog: text-only request, no image.
+pub async fn test_connection(http: &reqwest::Client, r: &crate::config::Resolved) -> Result<Metadata, AiError> {
+    let options = Options { language: "en".into(), asset_type: "photo".into(), keyword_target: 10, ..Default::default() };
+    let job = AiJob { provider: &r.provider, base_url: &r.base_url, model: &r.model, api_key: &r.api_key, image: None, hint: "a red apple on a wooden table", filename: "", options: &options };
+    generate(http, &job).await
+}
+
+/// HTTP status the local server answers with for an AI error.
+pub fn http_status(e: &AiError) -> u16 {
+    match e.status {
+        Some(401 | 403) => 401,
+        Some(429) => 429,
+        Some(400 | 404) => 400,
+        None if !e.retryable => 400,
+        _ => 502,
     }
 }
 

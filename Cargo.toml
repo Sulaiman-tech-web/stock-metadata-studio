@@ -5,22 +5,39 @@ edition = "2024"
 description = "Local metadata studio for microstock contributors: AI vision (bring your own key) + offline rule engine"
 license = "MIT"
 
+[workspace]
+members = [".", "webapp/wasm"]
+
+[lib]
+# Shared core (AI providers, rule engine, QC, CSV, IPTC/XMP, previews): used by the desktop app
+# and compiled to WebAssembly for the web version (webapp/).
+name = "sms_core"
+path = "src/lib.rs"
+
 [dependencies]
-axum = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "fs", "signal"] }
-# rustls: no OpenSSL dependency, so the Windows build is a single self-contained .exe
+# rustls: no OpenSSL dependency, so the Windows build is a single self-contained .exe.
+# On wasm32 reqwest uses the browser's fetch (TLS features are ignored there).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-# Pure-Rust image codecs: server-side previews, thumbnails and perceptual hashes (folder mode).
+# Pure-Rust image codecs: previews, thumbnails and perceptual hashes.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "tiff", "gif", "bmp"] }
 base64 = "0.22"
+crc32fast = "1"
+
+# Desktop / local server only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "fs", "signal"] }
 # Streaming request bodies (large video uploads go to disk, not memory).
 http-body-util = "0.1"
-crc32fast = "1"
 # Range-capable file serving (video previews in folder mode).
 tower-http = { version = "0.6", features = ["fs"] }
 tower = { version = "0.5", features = ["util"] }
+
+# Web version: timers for retry backoff in the browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.3", features = ["futures"] }
 
 # Windows desktop shell (native window via Microsoft Edge WebView2). Not built on Linux/macOS.
 [target.'cfg(windows)'.dependencies]

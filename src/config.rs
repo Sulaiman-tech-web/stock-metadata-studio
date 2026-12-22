@@ -197,6 +197,137 @@ pub struct Resolved {
     pub base_url: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct ProviderUpdate {
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Non-empty → replace the saved key. Omitted/empty → keep.
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub clear_key: bool,
+    /// Editable-endpoint providers only. Empty → back to the default endpoint.
+    #[serde(default)]
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PriceUpdate {
+    pub model: String,
+    pub input: f64,
+    pub output: f64,
+}
+
+/// A change from the settings dialog (`POST /api/settings`).
+#[derive(Debug, Default, Deserialize)]
+pub struct SettingsUpdate {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub concurrency: Option<usize>,
+    #[serde(default)]
+    pub preview_px: Option<u32>,
+    /// Set (or clear, with zeros) the price of one model.
+    #[serde(default)]
+    pub price: Option<PriceUpdate>,
+    #[serde(default)]
+    pub fallback: Option<Vec<String>>,
+    /// Provider id → changes for that provider.
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderUpdate>,
+}
+
+impl Config {
+    /// The config after `upd`, validated and normalized. `self` is left unchanged.
+    pub fn apply(&self, upd: SettingsUpdate) -> Result<Config, String> {
+        let mut next = self.clone();
+        if let Some(p) = upd.provider {
+            if providers::get(&p).is_none() {
+                return Err("Penyedia AI tidak dikenal.".into());
+            }
+            next.provider = p;
+        }
+        if let Some(f) = upd.fallback {
+            next.fallback = f;
+        }
+        if let Some(c) = upd.concurrency {
+            next.concurrency = c;
+        }
+        if let Some(px) = upd.preview_px {
+            next.preview_px = px;
+        }
+        if let Some(p) = upd.price {
+            // normalized() drops zero/invalid prices, so zeros clear the entry.
+            next.prices.insert(p.model.trim().to_string(), Price { input: p.input, output: p.output });
+        }
+        for (name, u) in upd.providers {
+            let Some(spec) = providers::get(&name) else {
+                return Err("Penyedia AI tidak dikenal.".into());
+            };
+            if let Some(b) = u.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty())
+                && (!spec.custom_base || !providers::valid_base_url(b))
+            {
+                return Err("Alamat endpoint harus diawali http:// atau https:// dan tanpa spasi.".into());
+            }
+            let pc = next.provider_cfg_mut(name.as_str());
+            if let Some(b) = u.base_url {
+                // Storing the default endpoint verbatim would pin it; keep "" for "use default".
+                let b = b.trim().trim_end_matches('/');
+                pc.base_url = if b == spec.base_url { String::new() } else { b.to_string() };
+            }
+            if let Some(m) = u.model {
+                pc.model = m;
+            }
+            if u.clear_key {
+                pc.api_key.clear();
+            } else if let Some(k) = u.api_key.filter(|k| !k.trim().is_empty()) {
+                if k.chars().any(char::is_control) || k.len() > 512 {
+                    return Err("Format API key tidak valid.".into());
+                }
+                pc.api_key = k.trim().to_string();
+            }
+        }
+        Ok(next.normalized())
+    }
+
+    /// What the settings dialog shows. Keys are masked: the full key never reaches the page.
+    pub fn view(&self) -> serde_json::Value {
+        let mut list = serde_json::Map::new();
+        for spec in providers::PROVIDERS {
+            let c = self.provider_cfg(spec.id);
+            let key = self.effective_key(spec.id);
+            list.insert(
+                spec.id.to_string(),
+                serde_json::json!({
+                    "label": spec.label,
+                    "protocol": spec.protocol,
+                    "model": c.model,
+                    "default_model": spec.default_model,
+                    "has_key": !key.is_empty(),
+                    "key_required": spec.key_required,
+                    "usable": self.is_usable(spec.id),
+                    "key_source": self.key_source(spec.id),
+                    "key_hint": mask_key(&key),
+                    "custom_base": spec.custom_base,
+                    "base_url": providers::resolve_base_url(spec, &c.base_url),
+                    "default_base_url": spec.base_url,
+                    "list_models": spec.list_models,
+                }),
+            );
+        }
+        serde_json::json!({
+            "provider": self.provider,
+            "fallback": self.fallback,
+            "max_fallbacks": MAX_FALLBACKS,
+            "concurrency": self.concurrency,
+            "preview_px": self.preview_px,
+            "prices": self.prices,
+            "order": providers::PROVIDERS.iter().map(|p| p.id).collect::<Vec<_>>(),
+            "providers": list,
+        })
+    }
+}
+
 pub fn is_retired_gemini(model: &str) -> bool {
     let m = model.trim().trim_start_matches("models/");
     m.starts_with("gemini-1.") || m.starts_with("gemini-2.") || m == "gemini-pro" || m == "gemini-pro-vision"
@@ -257,6 +388,7 @@ pub fn load(path: &Path) -> Config {
 }
 
 /// Atomic save (write temp file + rename) so a crash never leaves a half-written config.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(cfg).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("json.tmp");

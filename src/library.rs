@@ -8,14 +8,14 @@
 //! survive restarts. Thumbnails (240 px) are derived from the preview and served by URL, which
 //! keeps the UI light with thousands of assets (no base64 in the DOM or in localStorage).
 
+use crate::imaging::{dhash_hex, encode_jpeg, fit, vector_preview};
+pub use crate::imaging::{PREVIEW_PX, THUMB_PX};
 use crate::storage::{fnv1a64, valid_uid, write_atomic};
-use image::{DynamicImage, GenericImageView, imageops::FilterType};
+use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub const PREVIEW_PX: u32 = 1024;
-pub const THUMB_PX: u32 = 240;
 /// Hard cap per scan, so pointing the app at C:\ does not hang it.
 pub const MAX_SCAN_FILES: usize = 20_000;
 const MAX_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
@@ -231,39 +231,14 @@ pub struct PreviewInfo {
     pub source: &'static str,
 }
 
-fn is_vector_bytes(b: &[u8]) -> bool {
-    b.starts_with(b"%!PS") || b.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) || b.starts_with(b"%PDF")
+/// Ghostscript renderer for these bytes, when installed and the file has PDF/PostScript content.
+fn gs_renderer(bytes: &[u8], render: impl FnOnce() -> Result<DynamicImage, String>) -> Option<impl FnOnce() -> Result<DynamicImage, String>> {
+    (crate::ghostscript::info().is_some() && !crate::ghostscript::lacks_pdf_content(bytes)).then_some(render)
 }
 
-// Facts only: the UI adds what to do (companion JPG, Ghostscript) based on what is installed.
-const NO_VECTOR_PREVIEW: &str = "File EPS/AI ini tidak punya pratinjau tersemat.";
-
-/// EPS/AI: full render through Ghostscript when installed, else the embedded thumbnail.
-/// `render` is only called when Ghostscript was found.
-fn vector_preview(bytes: &[u8], render: impl FnOnce() -> Result<DynamicImage, String>) -> Result<(DynamicImage, &'static str), String> {
-    let gs_err = if crate::ghostscript::info().is_some() && !crate::ghostscript::lacks_pdf_content(bytes) {
-        match render() {
-            Ok(img) => return Ok((img, "ghostscript")),
-            Err(e) => Some(e),
-        }
-    } else {
-        None
-    };
-    match crate::thumbnail::extract(bytes) {
-        Some(img) => Ok((img, "embedded")),
-        None => Err(match gs_err {
-            Some(e) => format!("{e} File juga tidak punya pratinjau tersemat."),
-            None => NO_VECTOR_PREVIEW.to_string(),
-        }),
-    }
-}
-
-/// Raster decode; PostScript/PDF bytes go through `vector_preview`.
+/// Raster decode; PostScript/PDF bytes are rendered by Ghostscript or use their thumbnail.
 fn decode_any(bytes: &[u8]) -> Result<(DynamicImage, &'static str), String> {
-    if is_vector_bytes(bytes) {
-        return vector_preview(bytes, || crate::ghostscript::render_bytes(bytes, PREVIEW_PX));
-    }
-    image::load_from_memory(bytes).map(|img| (img, "image")).map_err(|e| format!("Format gambar tidak bisa dibaca: {e}"))
+    crate::imaging::decode_any(bytes, gs_renderer(bytes, || crate::ghostscript::render_bytes(bytes, PREVIEW_PX)))
 }
 
 impl Cache {
@@ -327,7 +302,7 @@ impl Cache {
                 return Err(format!("{name} terlalu besar untuk dicari pratinjaunya (maks. 200 MB)."));
             }
             let bytes = std::fs::read(path).map_err(|e| format!("Tidak bisa membuka {name}: {e}"))?;
-            let (img, source) = vector_preview(&bytes, || crate::ghostscript::render(path, PREVIEW_PX)).map_err(|e| format!("{name}: {e}"))?;
+            let (img, source) = vector_preview(&bytes, gs_renderer(&bytes, || crate::ghostscript::render(path, PREVIEW_PX))).map_err(|e| format!("{name}: {e}"))?;
             return self.store(uid, &img, source);
         }
         let reader = image::ImageReader::open(path).map_err(|e| format!("Tidak bisa membuka {}: {e}", path.display()))?;
@@ -359,13 +334,7 @@ impl Cache {
 
     /// JPEG for the AI request, at most `max_px` on the long side. Blocking.
     pub fn analysis_jpeg(&self, uid: &str, max_px: u32) -> Option<Vec<u8>> {
-        let pp = self.preview_path(uid)?;
-        let bytes = std::fs::read(&pp).ok()?;
-        if max_px >= PREVIEW_PX {
-            return Some(bytes);
-        }
-        let img = image::load_from_memory(&bytes).ok()?;
-        encode_jpeg(&fit(&img, max_px), 82).ok()
+        crate::imaging::analysis_jpeg(&std::fs::read(self.preview_path(uid)?).ok()?, max_px)
     }
 
     /// Delete cached files whose uid is not in `keep`. Returns the number removed.
@@ -385,56 +354,10 @@ impl Cache {
     }
 }
 
-fn fit(img: &DynamicImage, max_px: u32) -> DynamicImage {
-    let (w, h) = img.dimensions();
-    if w.max(h) <= max_px {
-        return img.clone();
-    }
-    // Triangle is ~3x faster than Lanczos3 and visually equivalent at preview sizes.
-    img.resize(max_px, max_px, FilterType::Triangle)
-}
-
-fn encode_jpeg(img: &DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
-    // JPEG has no alpha: composite transparent areas (PNG/SVG renders) onto white, not black.
-    let rgb = if img.color().has_alpha() { flatten_on_white(img) } else { img.to_rgb8() };
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&rgb).map_err(|e| format!("Gagal membuat JPEG: {e}"))?;
-    Ok(out)
-}
-
-fn flatten_on_white(img: &DynamicImage) -> image::RgbImage {
-    let rgba = img.to_rgba8();
-    image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-        let p = rgba.get_pixel(x, y).0;
-        let a = p[3] as u32;
-        let mix = |c: u8| ((c as u32 * a + 255 * (255 - a)) / 255) as u8;
-        image::Rgb([mix(p[0]), mix(p[1]), mix(p[2])])
-    })
-}
-
-/// Difference hash: 9×8 grayscale, one bit per horizontal gradient. Robust to resizing and
-/// recompression; Hamming distance ≤ 6 of 64 means "visually near-identical".
-pub fn dhash(img: &DynamicImage) -> u64 {
-    let small = img.resize_exact(9, 8, FilterType::Triangle).to_luma8();
-    let mut h = 0u64;
-    for y in 0..8 {
-        for x in 0..8 {
-            h <<= 1;
-            if small.get_pixel(x, y).0[0] < small.get_pixel(x + 1, y).0[0] {
-                h |= 1;
-            }
-        }
-    }
-    h
-}
-
-pub fn dhash_hex(img: &DynamicImage) -> String {
-    format!("{:016x}", dhash(img))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::GenericImageView;
 
     fn tmpdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sms-lib-{name}-{}", std::process::id()));
@@ -533,15 +456,6 @@ mod tests {
         assert_eq!(cache.gc(&Default::default()), 2);
         assert!(!cache.has_preview("f0001"));
         let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn dhash_separates_different_images_and_matches_resized() {
-        let a = gradient(300, 200, false);
-        let b = gradient(150, 100, false);
-        let c = gradient(300, 200, true);
-        assert!((dhash(&a) ^ dhash(&b)).count_ones() <= 6);
-        assert!((dhash(&a) ^ dhash(&c)).count_ones() > 30);
     }
 
     #[test]

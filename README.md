@@ -43,6 +43,23 @@ Butuh Rust stable (https://rust-lang.org/tools/install/).
 cargo run --release
 ```
 
+### Versi web (browser, tanpa instalasi)
+Aplikasi yang sama juga berjalan sebagai **website statis**. UI-nya sama, dan logika intinya (penyedia AI, mesin lokal, cek kualitas, CSV, IPTC/XMP, pratinjau) adalah kode Rust yang sama, di-compile ke WebAssembly. Tidak ada server backend:
+
+- **API key, antrean, metadata dan pratinjau disimpan di browser pengguna** (IndexedDB). Permintaan AI dikirim langsung dari browser ke penyedia pilihan pengguna dengan key miliknya sendiri. Tombol *Hapus semua data di browser ini* ada di footer.
+- **Mode Folder** (pindai folder, tulis IPTC/XMP langsung ke file) memakai File System Access API: **Chrome/Edge desktop**. Di Firefox/Safari, seret file lewat tab File. *✎ Tulis ke file* lalu mengunduh salinan JPG/PNG bermetadata sebagai ZIP.
+- **Tidak ada Ghostscript/FFmpeg di browser.** EPS/AI memakai thumbnail tersemat (atau JPG bernama sama). Video dibaca oleh browser; codec yang tidak didukung (sering HEVC/ProRes) hanya dibaca dari nama file. Untuk keduanya, aplikasi desktop lebih lengkap.
+- **CORS:** Gemini (diuji), OpenAI, Claude (header `anthropic-dangerous-direct-browser-access`) dan OpenRouter menerima panggilan langsung dari browser. Penyedia yang menolak akan menampilkan pesan "menolak akses langsung dari website (CORS)": pilih penyedia lain atau pakai aplikasi desktop. Ollama lokal perlu `OLLAMA_ORIGINS=<alamat situs>`.
+
+Build dan coba lokal:
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.100 --locked
+scripts/build-web.sh                       # → dist/web (±1,7 MB)
+python3 -m http.server -d dist/web 8080    # buka http://localhost:8080
+```
+`dist/web` bisa di-host di mana saja (GitHub Pages, Cloudflare Pages, Netlify). Workflow `.github/workflows/web.yml` membangun dan menguji setiap PR, lalu men-deploy ke **GitHub Pages** setiap kali `main` berubah. Aktifkan sekali di *Settings → Pages → Source: GitHub Actions*. `webapp/_headers` memberi header keamanan (CSP, anti-iframe) di Cloudflare Pages/Netlify. Di GitHub Pages, CSP dipasang lewat tag `<meta>`.
+
 ## Penyedia AI
 
 | Penyedia | Model default | Key | Catatan |
@@ -133,14 +150,17 @@ Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbar
 ## Pengembangan
 
 ```bash
-cargo test                       # 71 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
+cargo test --workspace           # 73 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)
+scripts/build-web.sh             # versi web statis ke dist/web (butuh target wasm32 & wasm-bindgen-cli)
 ```
 
-Struktur:
+Struktur (`src/lib.rs` = crate inti `sms_core`, dipakai desktop dan web; sisanya khusus desktop):
 ```
+src/lib.rs           Crate inti (tanpa I/O): ai, config, embed, export, imaging, local_engine, models, platforms, providers, quality, storage, thumbnail
+src/imaging.rs       Decode, resize, JPEG, dHash pratinjau (sama persis di desktop & web)
 src/main.rs          HTTP server (Axum), routing, host guard, settings/workspace/folder/embed API
 src/desktop.rs       Jendela desktop Windows (tao + WebView2), single-instance
 src/external.rs      Menjalankan alat eksternal opsional (timeout, tanpa jendela konsol)
@@ -158,7 +178,10 @@ src/embed.rs         Baca/tulis IPTC-IIM + XMP di JPEG/PNG (merge, verifikasi, a
 src/library.rs       Pemindaian folder, registri uid→file, cache pratinjau/thumbnail, dHash
 src/storage.rs       Folder data, atomic write, workspace.json
 src/config.rs        Pengaturan per penyedia + rantai cadangan (atomic write, migrasi v0.4)
-web/                 UI (index.html, app.js, style.css — vanilla JS, di-embed ke binary)
+web/                 UI (index.html, app.js, style.css — vanilla JS, di-embed ke binary; juga dipakai versi web)
+webapp/wasm/         Binding WebAssembly crate inti (wasm-bindgen)
+webapp/web-backend.js  Versi web: menjawab /api/* di dalam browser (IndexedDB, File System Access, ZIP)
+webapp/make_index.py   index.html versi web dari web/index.html (CSP, path relatif)
 assets/              Ikon & resource Windows (versi, ikon EXE)
 installer/           Skrip installer NSIS
 ```
@@ -170,7 +193,7 @@ installer/           Skrip installer NSIS
 - Video dengan codec yang tidak didukung WebView2 (HEVC/H.265 dari kamera Sony/Canon/DJI/iPhone, ProRes, DNxHD): bila **FFmpeg** terpasang ([gyan.dev](https://www.gyan.dev/ffmpeg/builds/) atau `winget install ffmpeg`; tidak dibundel), aplikasi mengambil frame representatif (detik ke-1,5, filter *thumbnail*). Video yang diseret di-stream ke file sementara (maks. 16 GB, tidak dimuat ke RAM) lalu dihapus; di mode Folder file dibaca langsung dari disk. Tanpa FFmpeg, seret JPG bernama sama sebagai frame pratinjau.
 - Format yang tidak bisa dibaca WebView2/browser (mis. TIFF) dikirim utuh ke server lokal untuk dibuat pratinjaunya (maks. 200 MB per file).
 - Hasil v0.3 di aplikasi yang sama dipindahkan otomatis ke penyimpanan baru saat pertama dibuka (metadata saja; pratinjau lama memang tidak pernah disimpan).
-- Aset dari drag & drop tidak bisa diberi metadata ke file karena browser tidak memberi lokasi file aslinya; pakai Mode Folder.
+- Aset dari drag & drop di aplikasi desktop tidak bisa diberi metadata ke file karena browser tidak memberi lokasi file aslinya; pakai Mode Folder. (Versi web mengunduh salinan bermetadata sebagai ZIP selama halaman belum dimuat ulang.)
 - Deteksi gambar mirip memakai dHash pratinjau: andal untuk salinan/varian ukuran yang hampir identik, bukan untuk "komposisi mirip".
 - Cek duplikat antar-aset dilewati jika lebih dari 5.000 aset bermetadata (kompleksitas O(n²)); aturan per aset tetap berjalan.
 - Bukan alat resmi Adobe/Freepik/Vecteezy dan tidak menjamin aset diterima.

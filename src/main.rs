@@ -1,23 +1,16 @@
 // Release builds on Windows are GUI apps (no console window).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod ai;
-mod config;
 #[cfg(windows)]
 mod desktop;
-mod embed;
-mod export;
 mod external;
 mod ffmpeg;
 mod ghostscript;
 mod library;
-mod local_engine;
-mod models;
-mod platforms;
-mod providers;
-mod quality;
-mod storage;
-mod thumbnail;
+
+// The shared core (also compiled to WebAssembly for the web version). Re-exported at the crate
+// root so the desktop-only modules can keep using `crate::models`, `crate::embed`, ...
+use sms_core::{ai, config, embed, export, imaging, local_engine, models, platforms, providers, quality, storage};
 
 use axum::{
     Json, Router,
@@ -136,136 +129,22 @@ async fn list_platforms() -> impl IntoResponse {
 // ---------------------------------------------------------------- settings
 
 fn settings_view(cfg: &config::Config) -> serde_json::Value {
-    let mut list = serde_json::Map::new();
-    for spec in providers::PROVIDERS {
-        let c = cfg.provider_cfg(spec.id);
-        let key = cfg.effective_key(spec.id);
-        list.insert(
-            spec.id.to_string(),
-            json!({
-                "label": spec.label,
-                "protocol": spec.protocol,
-                "model": c.model,
-                "default_model": spec.default_model,
-                "has_key": !key.is_empty(),
-                "key_required": spec.key_required,
-                "usable": cfg.is_usable(spec.id),
-                "key_source": cfg.key_source(spec.id),
-                "key_hint": config::mask_key(&key),
-                "custom_base": spec.custom_base,
-                "base_url": providers::resolve_base_url(spec, &c.base_url),
-                "default_base_url": spec.base_url,
-                "list_models": spec.list_models,
-            }),
-        );
-    }
-    json!({
-        "provider": cfg.provider,
-        "fallback": cfg.fallback,
-        "max_fallbacks": config::MAX_FALLBACKS,
-        "concurrency": cfg.concurrency,
-        "preview_px": cfg.preview_px,
-        "prices": cfg.prices,
-        "order": providers::PROVIDERS.iter().map(|p| p.id).collect::<Vec<_>>(),
-        "ghostscript": ghostscript::info(),
-        "ffmpeg": ffmpeg::info(),
-        "providers": list,
-    })
+    let mut v = cfg.view();
+    v["ghostscript"] = json!(ghostscript::info());
+    v["ffmpeg"] = json!(ffmpeg::info());
+    v
 }
 
 async fn get_settings(State(state): State<Shared>) -> impl IntoResponse {
     Json(settings_view(&*state.config.read().await))
 }
 
-#[derive(Deserialize)]
-struct ProviderUpdate {
-    #[serde(default)]
-    model: Option<String>,
-    /// Non-empty → replace the saved key. Omitted/empty → keep.
-    #[serde(default)]
-    api_key: Option<String>,
-    #[serde(default)]
-    clear_key: bool,
-    /// Editable-endpoint providers only. Empty → back to the default endpoint.
-    #[serde(default)]
-    base_url: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct PriceUpdate {
-    model: String,
-    input: f64,
-    output: f64,
-}
-
-#[derive(Deserialize)]
-struct SettingsUpdate {
-    #[serde(default)]
-    provider: Option<String>,
-    #[serde(default)]
-    concurrency: Option<usize>,
-    #[serde(default)]
-    preview_px: Option<u32>,
-    /// Set (or clear, with zeros) the price of one model.
-    #[serde(default)]
-    price: Option<PriceUpdate>,
-    #[serde(default)]
-    fallback: Option<Vec<String>>,
-    /// Provider id → changes for that provider.
-    #[serde(default)]
-    providers: std::collections::BTreeMap<String, ProviderUpdate>,
-}
-
-async fn update_settings(State(state): State<Shared>, Json(upd): Json<SettingsUpdate>) -> Response {
+async fn update_settings(State(state): State<Shared>, Json(upd): Json<config::SettingsUpdate>) -> Response {
     let mut cfg = state.config.write().await;
-    let mut next = cfg.clone();
-    if let Some(p) = upd.provider {
-        if providers::get(&p).is_none() {
-            return err(StatusCode::BAD_REQUEST, "Penyedia AI tidak dikenal.");
-        }
-        next.provider = p;
-    }
-    if let Some(f) = upd.fallback {
-        next.fallback = f;
-    }
-    if let Some(c) = upd.concurrency {
-        next.concurrency = c;
-    }
-    if let Some(px) = upd.preview_px {
-        next.preview_px = px;
-    }
-    if let Some(p) = upd.price {
-        // normalized() drops zero/invalid prices, so zeros clear the entry.
-        next.prices.insert(p.model.trim().to_string(), config::Price { input: p.input, output: p.output });
-    }
-    for (name, u) in upd.providers {
-        let Some(spec) = providers::get(&name) else {
-            return err(StatusCode::BAD_REQUEST, "Penyedia AI tidak dikenal.");
-        };
-        if let Some(b) = u.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty())
-            && (!spec.custom_base || !providers::valid_base_url(b))
-        {
-            return err(StatusCode::BAD_REQUEST, "Alamat endpoint harus diawali http:// atau https:// dan tanpa spasi.");
-        }
-        let pc = next.provider_cfg_mut(name.as_str());
-        if let Some(b) = u.base_url {
-            // Storing the default endpoint verbatim would pin it; keep "" for "use default".
-            let b = b.trim().trim_end_matches('/');
-            pc.base_url = if b == spec.base_url { String::new() } else { b.to_string() };
-        }
-        if let Some(m) = u.model {
-            pc.model = m;
-        }
-        if u.clear_key {
-            pc.api_key.clear();
-        } else if let Some(k) = u.api_key.filter(|k| !k.trim().is_empty()) {
-            if k.chars().any(char::is_control) || k.len() > 512 {
-                return err(StatusCode::BAD_REQUEST, "Format API key tidak valid.");
-            }
-            pc.api_key = k.trim().to_string();
-        }
-    }
-    let next = next.normalized();
+    let next = match cfg.apply(upd) {
+        Ok(n) => n,
+        Err(e) => return err(StatusCode::BAD_REQUEST, e),
+    };
     if let Err(e) = config::save(&state.config_path, &next).await {
         return err(StatusCode::INTERNAL_SERVER_ERROR, format!("Gagal menyimpan pengaturan: {e}"));
     }
@@ -597,93 +476,20 @@ async fn analyze(State(state): State<Shared>, Json(req): Json<AnalyzeRequest>) -
         return err(StatusCode::SERVICE_UNAVAILABLE, "Server sedang berhenti.");
     };
     let image = image.as_ref().map(|(mime, data)| ai::ImageInput { mime, data_b64: data });
-    match generate_with_fallback(&state.http, &chain, image, &req.hint, &req.filename, &req.options).await {
+    match ai::generate_with_fallback(&state.http, &chain, image, &req.hint, &req.filename, &req.options).await {
         Ok(meta) => Json(meta).into_response(),
-        Err(e) => {
-            let status = match e.status {
-                Some(401 | 403) => StatusCode::UNAUTHORIZED,
-                Some(429) => StatusCode::TOO_MANY_REQUESTS,
-                Some(400 | 404) => StatusCode::BAD_REQUEST,
-                None if !e.retryable => StatusCode::BAD_REQUEST,
-                _ => StatusCode::BAD_GATEWAY,
-            };
-            err(status, e.message)
-        }
+        Err(e) => err(StatusCode::from_u16(ai::http_status(&e)).unwrap_or(StatusCode::BAD_GATEWAY), e.message),
     }
-}
-
-/// Errors after which another provider may succeed: rate limits, outages, network problems,
-/// and account problems (bad key, no access to the model, unknown model).
-fn should_fall_back(e: &ai::AiError) -> bool {
-    e.retryable || matches!(e.status, Some(401..=404))
-}
-
-/// Try the primary provider, then each fallback. The first error is reported if all fail,
-/// because it describes the provider the user chose.
-async fn generate_with_fallback(
-    http: &reqwest::Client,
-    chain: &[config::Resolved],
-    image: Option<ai::ImageInput<'_>>,
-    hint: &str,
-    filename: &str,
-    options: &models::Options,
-) -> Result<models::Metadata, ai::AiError> {
-    let mut first_err: Option<(String, ai::AiError)> = None;
-    for (i, r) in chain.iter().enumerate() {
-        let job = ai::AiJob {
-            provider: &r.provider,
-            base_url: &r.base_url,
-            model: &r.model,
-            api_key: &r.api_key,
-            image: image.as_ref().map(|img| ai::ImageInput { mime: img.mime, data_b64: img.data_b64 }),
-            hint,
-            filename,
-            options,
-        };
-        match ai::generate(http, &job).await {
-            Ok(mut meta) => {
-                if let Some((failed, e)) = &first_err {
-                    let label = providers::spec(&r.provider).label;
-                    let why: String = e.message.chars().take(160).collect();
-                    meta.warnings.insert(
-                        0,
-                        if options.is_id() {
-                            format!("Dibuat oleh cadangan {label} karena {failed} gagal: {why}")
-                        } else {
-                            format!("Made by fallback {label} because {failed} failed: {why}")
-                        },
-                    );
-                }
-                return Ok(meta);
-            }
-            Err(e) => {
-                let more = i + 1 < chain.len() && should_fall_back(&e);
-                if first_err.is_none() {
-                    first_err = Some((providers::spec(&r.provider).label.to_string(), e));
-                } else if let Some((_, first)) = first_err.as_mut() {
-                    let label = providers::spec(&r.provider).label;
-                    first.message.push_str(&format!(" · Cadangan {label} juga gagal: {}", e.message.chars().take(160).collect::<String>()));
-                }
-                if !more {
-                    break;
-                }
-            }
-        }
-    }
-    Err(first_err.map(|(_, e)| e).unwrap_or_else(|| ai::AiError::fatal("Tidak ada penyedia AI yang dikonfigurasi.")))
 }
 
 /// Cheap connectivity check for the settings dialog: text-only request, no image.
 async fn test_settings(State(state): State<Shared>) -> Response {
-    let options = models::Options { language: "en".into(), asset_type: "photo".into(), keyword_target: 10, ..Default::default() };
     let r = {
         let cfg = state.config.read().await;
         cfg.resolved(&cfg.provider)
     };
-    let (provider, model) = (&r.provider, &r.model);
-    let job = ai::AiJob { provider, base_url: &r.base_url, model, api_key: &r.api_key, image: None, hint: "a red apple on a wooden table", filename: "", options: &options };
-    match ai::generate(&state.http, &job).await {
-        Ok(meta) => Json(json!({ "ok": true, "provider": provider, "model": model, "sample_title": meta.title, "usage": meta.usage })).into_response(),
+    match ai::test_connection(&state.http, &r).await {
+        Ok(meta) => Json(json!({ "ok": true, "provider": r.provider, "model": r.model, "sample_title": meta.title, "usage": meta.usage })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, e.message),
     }
 }

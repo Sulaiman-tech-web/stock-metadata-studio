@@ -592,6 +592,33 @@ fn read_head(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// The file with `meta` written into it (JPEG or PNG, by content), verified: the metadata reads
+/// back and, for JPEG, the image data is byte-identical. Also used by the web version.
+pub fn embed_bytes(bytes: &[u8], meta: &EmbeddedMeta) -> Result<Vec<u8>, String> {
+    if meta.title.trim().is_empty() {
+        return Err("Judul kosong; tidak ada yang ditulis.".into());
+    }
+    let is_png = bytes.starts_with(PNG_SIG);
+    let out = if is_png { write_png(bytes, meta)? } else { write_jpeg(bytes, meta)? };
+    let back = if is_png { read_png(&out) } else { read_jpeg(&out) }.ok_or("Verifikasi gagal: metadata tidak terbaca ulang; file tidak diubah.")?;
+    if back.title != meta.title.trim() || back.keywords.len() != meta.keywords.iter().filter(|k| !k.trim().is_empty()).count() {
+        return Err("Verifikasi gagal: isi metadata berbeda; file tidak diubah.".into());
+    }
+    if !is_png {
+        let (_, t_old) = parse_jpeg(bytes)?;
+        let (_, t_new) = parse_jpeg(&out)?;
+        if t_old != t_new {
+            return Err("Verifikasi gagal: data gambar berubah; file tidak diubah.".into());
+        }
+    }
+    Ok(out)
+}
+
+/// Embedded metadata of JPEG or PNG bytes (by content).
+pub fn read_bytes(bytes: &[u8]) -> Option<EmbeddedMeta> {
+    if bytes.starts_with(PNG_SIG) { read_png(bytes) } else { read_jpeg(bytes) }
+}
+
 /// Write metadata into `path` in place. Verifies the result and aborts if the file changed
 /// while we were working. Blocking: call from `spawn_blocking`.
 pub fn write_file(path: &Path, meta: &EmbeddedMeta) -> Result<(), String> {
@@ -603,21 +630,7 @@ pub fn write_file(path: &Path, meta: &EmbeddedMeta) -> Result<(), String> {
         return Err("File bersifat read-only.".into());
     }
     let bytes = std::fs::read(path).map_err(|e| format!("Tidak bisa membaca file: {e}"))?;
-    let is_png = bytes.starts_with(PNG_SIG);
-    let out = if is_png { write_png(&bytes, meta)? } else { write_jpeg(&bytes, meta)? };
-
-    // Verify: metadata reads back and the image payload is byte-identical.
-    let back = if is_png { read_png(&out) } else { read_jpeg(&out) }.ok_or("Verifikasi gagal: metadata tidak terbaca ulang; file tidak diubah.")?;
-    if back.title != meta.title.trim() || back.keywords.len() != meta.keywords.iter().filter(|k| !k.trim().is_empty()).count() {
-        return Err("Verifikasi gagal: isi metadata berbeda; file tidak diubah.".into());
-    }
-    if !is_png {
-        let (_, t_old) = parse_jpeg(&bytes)?;
-        let (_, t_new) = parse_jpeg(&out)?;
-        if t_old != t_new {
-            return Err("Verifikasi gagal: data gambar berubah; file tidak diubah.".into());
-        }
-    }
+    let out = embed_bytes(&bytes, meta)?;
 
     let now = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if now.len() != before.len() || now.modified().ok() != before.modified().ok() {

@@ -1,7 +1,10 @@
 "use strict";
 // Stock Metadata Studio UI. State lives server-side (/api/workspace); previews live in the
 // server cache (/api/assets/{uid}/...), so the page never holds base64 images in memory.
+// The web version (webapp/) runs the same UI: webapp/web-backend.js answers /api/* inside the
+// browser and sets window.SMS_WEB (thumbnails, file access).
 
+const WEB = window.SMS_WEB || null;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const LEGACY_ITEMS = 'sms.v2.items', LEGACY_OPTS = 'sms.v2.options';
@@ -187,7 +190,9 @@ async function uploadVideo(item, file) {
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewError = ''; item.previewFrom = 'ffmpeg';
 }
-const CODEC_HELP = 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca WebView2.';
+const CODEC_HELP = WEB ? 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca browser ini.' : 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca WebView2.';
+/** Thumbnail URL: the local server's cache, or (web) an object URL from browser storage. */
+const thumbUrl = (item) => WEB ? WEB.thumbUrl(item.uid) : `/api/assets/${item.uid}/thumb?v=${item.thumbV || 0}`;
 
 // ------------------------------------------------------------------ adding assets
 function newItem(fields) {
@@ -216,6 +221,7 @@ async function addFiles(fileList) {
     if (items.some(i => i.filename === main.name && i.source !== 'folder')) continue; // already in queue
     const item = newItem({ filename: main.name, files: group.map(f => f.name), kind: kindFromExt(extOf(main.name)),
       orientation: prev ? (prev.width > prev.height * 1.05 ? 'landscape' : prev.height > prev.width * 1.05 ? 'portrait' : 'square') : 'none' });
+    if (WEB) WEB.keepFile(item.uid, main); // web: the original, for "Tulis ke file" (download as ZIP)
     if (prev) { try { await uploadPreview(item, prev.blob); } catch (e) { failed++; console.warn(e); } }
     // Browser could not decode it (TIFF, CMYK oddities, EPS/AI): let the server try the original file.
     const sourceFile = !item.hasPreview && (canPreview && IMAGE_EXT.includes(extOf(previewFile.name)) ? previewFile : VECTOR_EXT.includes(extOf(main.name)) ? main : null);
@@ -253,7 +259,7 @@ function addTextLines() {
 // ------------------------------------------------------------------ folder mode
 async function scanFolder() {
   const path = $('#folderPath').value.trim();
-  if (!path) return notify('Isi path folder dulu.', 'error');
+  if (!path) return notify(WEB ? 'Klik "Pilih…" untuk memilih folder dulu.' : 'Isi path folder dulu.', 'error');
   const b = $('#scanBtn'); b.disabled = true; b.textContent = 'Memindai…';
   try {
     const r = await api('/api/folder/scan', { path, recursive: opts.scanRecursive, read_embedded: opts.scanEmbedded });
@@ -307,7 +313,7 @@ async function prepareFolderPreviews() {
         const ext = extOf(it.files.find(f => ['svg', ...VIDEO_EXT].includes(extOf(f))) || it.filename);
         const rawUrl = `/api/assets/${it.uid}/raw`;
         let prev;
-        if (VIDEO_EXT.includes(ext)) prev = await makePreviewBlob(null, ext, rawUrl);
+        if (VIDEO_EXT.includes(ext)) prev = WEB ? await makePreviewBlob(await WEB.rawFile(it.uid), ext) : await makePreviewBlob(null, ext, rawUrl);
         else prev = await makePreviewBlob(await (await fetch(rawUrl)).blob(), ext);
         await uploadPreview(it, prev.blob); it.needsBrowserPreview = false; renderQueueItem(it);
       } catch (e) {
@@ -355,7 +361,7 @@ async function processItem(item) {
       meta.warnings = meta.warnings.filter(w => !/text only|hanya membaca teks/i.test(w));
       meta.warnings.unshift(noPreviewReason(item));
     } else if (opts.engine === 'ai' && item.previewFrom === 'embedded') {
-      meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
+      meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : WEB ? ' atau pakai aplikasi desktop dengan Ghostscript agar file vektor dirender penuh' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
     }
     addUsage(item, meta);
     item.meta = meta; item.status = 'done'; item.retries = 0;
@@ -372,8 +378,8 @@ async function processItem(item) {
 }
 function noPreviewReason(item) {
   const ext = extOf(item.filename);
-  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu ↻ Ulangi.`;
-  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu ↻ Ulangi.`;
+  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript || WEB ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu ↻ Ulangi.`;
+  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : WEB ? 'Seret JPG bernama sama (frame dari video), coba browser lain, atau pakai aplikasi desktop dengan FFmpeg' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu ↻ Ulangi.`;
   if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
   return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
 }
@@ -514,8 +520,9 @@ function renderQc() {
 const STATUS = { pending: ['Belum diproses', 'b-pending'], working: ['Proses', 'b-working'], done: ['Selesai', 'b-done'], error: ['Gagal', 'b-error'] };
 function thumbEl(item, cls = 'thumb') {
   const fallback = () => el('div', { class: cls, text: (extOf(item.filename) || 'TXT').toUpperCase() });
-  if (!item.hasPreview) return fallback();
-  const img = el('img', { class: cls, alt: '', loading: 'lazy', decoding: 'async', src: `/api/assets/${item.uid}/thumb?v=${item.thumbV || 0}` });
+  const src = item.hasPreview ? thumbUrl(item) : null;
+  if (!src) return fallback();
+  const img = el('img', { class: cls, alt: '', loading: 'lazy', decoding: 'async', src });
   img.addEventListener('error', () => img.replaceWith(fallback()), { once: true });
   return img;
 }
@@ -550,7 +557,7 @@ function updateCounts() {
   updateRunLabel();
   $('#qCount').textContent = items.length; $('#qDone').textContent = items.filter(i => i.status === 'done').length; $('#qErr').textContent = items.filter(i => i.status === 'error').length;
   $('#qWarn').textContent = items.filter(i => i.meta && i.qc && i.qc.score < 80).length;
-  $('#embedBtn').disabled = !items.some(i => i.source === 'folder');
+  $('#embedBtn').disabled = !items.some(canWriteFile);
 }
 
 // ------------------------------------------------------------------ rendering: editor
@@ -562,8 +569,9 @@ function renderEditor() {
   if (!item) return;
   const m = item.meta || { title: '', description: '', keywords: [], category_id: 8, warnings: [], engine: '', model: '' };
   const pv = $('#edPreview');
-  pv.style.backgroundImage = item.hasPreview ? `url("/api/assets/${item.uid}/thumb?v=${item.thumbV || 0}")` : '';
-  pv.textContent = item.hasPreview ? '' : (extOf(item.filename) || 'TEKS').toUpperCase();
+  const pvSrc = item.hasPreview ? thumbUrl(item) : null;
+  pv.style.backgroundImage = pvSrc ? `url("${pvSrc}")` : '';
+  pv.textContent = pvSrc ? '' : (extOf(item.filename) || 'TEKS').toUpperCase();
   const [label, cls] = STATUS[item.status] || STATUS.pending; const st = $('#edStatus'); st.textContent = label; st.className = `badge ${cls}`;
   setVal('#edFilename', item.filename); setVal('#edHint', item.hint); $('#edKind').value = item.kind;
   $('#edFilename').readOnly = item.source === 'folder';
@@ -659,15 +667,19 @@ async function exportCsv() {
   } catch (e) { notify(e.message, 'error'); }
 }
 const EMBEDDABLE = ['jpg', 'jpeg', 'png'];
+/** Assets whose original file the app can write: folder mode, or (web) files dropped this session. */
+const canWriteFile = (i) => i.source === 'folder' || (WEB && WEB.hasFile(i.uid));
 async function embedFiles() {
-  const folder = items.filter(i => i.source === 'folder');
-  if (!folder.length) return notify('Tulis ke file hanya untuk aset dari tab Folder (app perlu tahu lokasi file aslinya).', 'info');
+  const folder = items.filter(canWriteFile);
+  if (!folder.length) return notify(WEB ? 'Tulis ke file butuh file aslinya: buka lewat tab Folder, atau seret ulang file JPG/PNG (file yang diseret sebelum halaman dimuat ulang tidak tersimpan).' : 'Tulis ke file hanya untuk aset dari tab Folder (app perlu tahu lokasi file aslinya).', 'info');
   const ready = folder.filter(i => i.meta?.title && EMBEDDABLE.includes(extOf(i.filename)));
   const other = folder.filter(i => i.meta?.title && !EMBEDDABLE.includes(extOf(i.filename))).length;
   const noMeta = folder.filter(i => !i.meta?.title).length;
   if (!ready.length) return notify(`Tidak ada JPG/PNG bermetadata untuk ditulis.${other ? ` ${other} aset EPS/AI/SVG/video: pakai CSV.` : ''}`, 'info');
   const errs = qcErrorsCount(ready);
-  let msg = `Tulis judul, deskripsi & keyword (IPTC + XMP) ke ${ready.length} file JPG/PNG?\n\nFile asli diperbarui di tempat (metadata lain seperti EXIF, hak cipta dan profil warna dipertahankan; data gambar tidak diubah).`;
+  const zipped = ready.filter(i => i.source !== 'folder').length;
+  let msg = `Tulis judul, deskripsi & keyword (IPTC + XMP) ke ${ready.length} file JPG/PNG?\n\n${zipped < ready.length ? 'File asli di folder diperbarui di tempat' : 'Salinan file diunduh sebagai ZIP'} (metadata lain seperti EXIF, hak cipta dan profil warna dipertahankan; data gambar tidak diubah).`;
+  if (zipped && zipped < ready.length) msg += `\n${zipped} file yang diseret diunduh sebagai ZIP.`;
   if (other) msg += `\n${other} aset EPS/AI/SVG/video dilewati — pakai CSV.`;
   if (noMeta) msg += `\n${noMeta} aset belum punya metadata dan dilewati.`;
   if (errs) msg += `\n⚠ ${errs} aset punya error kualitas.`;
@@ -687,8 +699,9 @@ async function embedFiles() {
       }
       persist();
     }
+    const zipCount = WEB ? await WEB.finishEmbed() : 0;
     const tail = failed.length ? ` ${failed.length} gagal — ${failed[0]}` : '';
-    notify(`✓ ${written} file diberi metadata.${skipped ? ` ${skipped} dilewati.` : ''}${tail}`, failed.length ? 'error' : 'success');
+    notify(`✓ ${written} file diberi metadata.${zipCount ? ` ${zipCount} file yang diseret diunduh sebagai ZIP.` : ''}${skipped ? ` ${skipped} dilewati.` : ''}${tail}`, failed.length ? 'error' : 'success');
   } catch (e) { notify(e.message, 'error'); }
   finally { b.disabled = false; renderEditor(); }
 }
@@ -793,6 +806,12 @@ function renderProviderCards() {
   }));
 }
 function renderGhostscript() {
+  if (WEB) {
+    $('#gsState').className = 'keystate no'; $('#ffState').className = 'keystate no';
+    $('#gsState').textContent = '○ Versi web: EPS/AI memakai thumbnail yang tersemat di file (±256 px). Untuk render penuh dengan Ghostscript, pakai aplikasi desktop atau sertakan JPG bernama sama.';
+    $('#ffState').textContent = '○ Versi web: video dibaca oleh browser ini. Codec yang tidak didukung (sering HEVC/ProRes) hanya dibaca dari nama file; aplikasi desktop dengan FFmpeg bisa membacanya.';
+    return;
+  }
   const ff = settings.ffmpeg, fbox = $('#ffState');
   fbox.className = `keystate ${ff ? 'ok' : 'no'}`;
   fbox.replaceChildren(ff
@@ -1016,13 +1035,14 @@ async function init() {
     categories = cats.categories; settings = s; platforms = plats.platforms; health = h;
     migrated = await restore();
   } catch (e) {
-    notify('Tidak bisa terhubung ke server lokal. Pastikan aplikasi masih berjalan.', 'error');
+    notify(WEB ? `Gagal menyiapkan aplikasi di browser: ${e.message}` : 'Tidak bisa terhubung ke server lokal. Pastikan aplikasi masih berjalan.', 'error');
     return;
   }
   const catOptions = () => categories.map(c => el('option', { value: String(c.id), text: `${c.id} · ${c.en}` }));
   $('#edCategory').replaceChildren(...catOptions());
   $('#bulkCategory').replaceChildren(el('option', { value: '', text: '— tidak diubah —' }), ...catOptions());
   $('#pickFolder').classList.toggle('hidden', !health.folder_picker);
+  if (WEB) WEB.adaptUi(health);
   renderFormatOptions(); renderPresets();
   if (items.length) selected = items[0].uid;
   wire(); onOptsChanged();
