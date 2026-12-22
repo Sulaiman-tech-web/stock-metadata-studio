@@ -5,92 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#f5f6f8" />
   <title>Stock Metadata Studio</title>
-  <style>
-    :root{--bg:#f4f5f7;--surface:#fff;--ink:#182126;--muted:#68747b;--line:#e3e8ea;--accent:#315b49;--accent2:#e6f1ea;--accentDark:#244638;--warn:#9a6a12;--warnBg:#fbf3e2;--danger:#a53e3e;--dangerBg:#fcecec;--ok:#2e6b4a;--okBg:#e8f4ed;--shadow:0 12px 36px rgba(23,37,31,.06);--r:16px}
-    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
-    button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer}
-    :focus-visible{outline:3px solid #9ccbb5;outline-offset:2px}
-    .shell{max-width:1440px;margin:0 auto;padding:0 28px 36px}
-    .topbar{height:70px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);margin-bottom:22px;gap:12px}
-    .brand{display:flex;align-items:center;gap:11px}.brand-mark{width:36px;height:36px;border-radius:11px;background:var(--accent);position:relative;overflow:hidden;flex:none}
-    .brand-mark:before,.brand-mark:after{content:"";position:absolute;inset:9px;border:2px solid #dff1e6;border-radius:6px;transform:rotate(26deg)}.brand-mark:after{inset:13px;background:#dff1e6}
-    .brand strong{display:block;font-size:15px;letter-spacing:-.3px}.brand span{display:block;color:var(--muted);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
-    .top-actions{display:flex;gap:8px;align-items:center}
-    .pill{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:11px;font-weight:650;color:#43514b;white-space:nowrap;max-width:340px;overflow:hidden;text-overflow:ellipsis}
-    .dot{width:7px;height:7px;border-radius:50%;background:#3d956b;box-shadow:0 0 0 3px #e1f1e7;flex:none}.dot.off{background:#c18a2c;box-shadow:0 0 0 3px #f6ead3}
-    .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:650;display:inline-flex;align-items:center;gap:6px;justify-content:center;transition:background .15s,transform .15s}
-    .btn:hover{background:#f3f7f4}.btn:disabled{opacity:.5;cursor:not-allowed}
-    .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{background:var(--accentDark)}
-    .btn.danger{color:var(--danger)}.btn.sm{padding:5px 9px;font-size:11px;border-radius:8px}.btn.ghost{border-color:transparent;background:transparent}
-    .workspace{display:grid;grid-template-columns:minmax(340px,430px) minmax(0,1fr);gap:18px;align-items:start}
-    .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;overflow:clip}
-    .panel-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line);gap:10px}
-    .panel-title{font-size:14px;font-weight:750;margin:0;letter-spacing:-.2px}.panel-sub{font-size:11.5px;color:var(--muted);margin:2px 0 0}
-    .panel-body{padding:16px 18px}
-    .drop{display:block;border:1.5px dashed #c5d6cb;border-radius:14px;background:#f9fbf9;padding:22px 14px;text-align:center;transition:background .15s,border-color .15s;cursor:pointer}
-    .drop.over{background:var(--accent2);border-color:var(--accent)}.drop strong{display:block;font-size:13.5px}.drop span{font-size:11.5px;color:var(--muted)}
-    .drop-icon{width:40px;height:40px;margin:0 auto 8px;border-radius:12px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;font-size:19px;color:var(--accent)}
-    .seg{display:flex;background:#eef2ef;border-radius:10px;padding:3px;gap:3px}.seg button{flex:1;border:0;background:transparent;border-radius:8px;padding:6px 8px;font-size:12px;font-weight:650;color:#5a6862}
-    .seg button.on{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.08)}
-    .field{margin-bottom:12px}.field>label,.lbl{display:block;font-weight:700;font-size:11.5px;color:#2b3530;margin-bottom:5px}
-    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-    input[type=text],input[type=number],input[type=password],select,textarea{width:100%;background:#fbfcfb;border:1px solid #dbe3de;border-radius:9px;padding:8px 10px;outline:none;font-size:12.5px}
-    input:focus,select:focus,textarea:focus{border-color:#87aa96;box-shadow:0 0 0 3px #e8f2ec}
-    textarea{resize:vertical;line-height:1.55}
-    .check{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600}.check input{width:16px;height:16px;accent-color:var(--accent)}
-    details.opts{border-top:1px solid var(--line);margin-top:14px;padding-top:10px}details.opts summary{cursor:pointer;font-weight:700;font-size:12px;color:#33433a;list-style:none;display:flex;justify-content:space-between}
-    details.opts summary:after{content:"▾";color:var(--muted)}details.opts[open] summary:after{content:"▴"}details.opts .inner{padding-top:12px}
-    .hint{font-size:11px;color:var(--muted);margin:4px 0 0;line-height:1.5}
-    .runbar{position:sticky;bottom:0;z-index:5;background:var(--surface);margin:14px -18px -16px;padding:12px 18px 14px;border-top:1px solid var(--line);box-shadow:0 -6px 14px rgba(20,40,30,.05)}.runbar .run-row{margin-top:0}
-    .run-row{display:flex;gap:8px;margin-top:14px}.run-row .btn{flex:1;padding:10px}
-    .progress{height:6px;background:#edf1ee;border-radius:9px;overflow:hidden;margin-top:10px;display:none}.progress.on{display:block}.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
-    .notice{display:none;margin-top:10px;padding:9px 11px;border-radius:9px;font-size:12px;line-height:1.5}.notice.show{display:block}
-    .notice.error{background:var(--dangerBg);color:#9d3636}.notice.success{background:var(--okBg);color:var(--ok)}.notice.info{background:#eef3f7;color:#35546b}
-    .queue-head{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;border-top:1px solid var(--line);background:#fafcfa;font-size:11.5px;color:var(--muted)}
-    .queue-head b{color:var(--ink)}
-    .queue{max-height:520px;overflow:auto;padding:6px 8px 10px}
-    .qi{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 9px;border-radius:10px;cursor:pointer;border:1px solid transparent}
-    .qi:hover{background:#f5f8f6}.qi.sel{background:var(--accent2);border-color:#c7dccd}
-    .thumb{width:44px;height:44px;border-radius:8px;background:#eef2ef center/cover no-repeat;border:1px solid var(--line);display:grid;place-items:center;font-size:9px;font-weight:800;color:#7c8a83;overflow:hidden}
-    .qi .name{font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qi .sub{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .badge{font-size:9.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;border-radius:999px;padding:3px 7px;white-space:nowrap}
-    .b-pending{background:#eef1f3;color:#66737a}.b-working{background:#e7eef8;color:#2f5684}.b-done{background:var(--okBg);color:var(--ok)}.b-error{background:var(--dangerBg);color:var(--danger)}
-    .empty{padding:70px 30px;text-align:center;color:var(--muted)}.empty h3{color:var(--ink);margin:0 0 6px;font-size:17px;letter-spacing:-.4px}.empty p{max-width:420px;margin:0 auto;font-size:12.5px;line-height:1.7}
-    .steps{display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap}.steps span{font-size:11px;border:1px dashed #d3dfd6;padding:6px 10px;border-radius:9px}
-    .editor{display:none}.editor.on{display:block}
-    .ed-top{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:16px 18px;border-bottom:1px solid var(--line)}
-    .preview{width:150px;height:150px;border-radius:12px;background:#eef2ef center/contain no-repeat;border:1px solid var(--line);display:grid;place-items:center;color:#7c8a83;font-weight:800;font-size:12px}
-    .ed-body{padding:16px 18px}
-    .row-between{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px}
-    .count{font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}.count.warn{color:var(--warn);font-weight:700}.count.bad{color:var(--danger);font-weight:800}
-    .linkbtn{border:0;background:transparent;color:#3e6b52;font-size:10.5px;font-weight:750;padding:0}.linkbtn:hover{text-decoration:underline}
-    .chips{display:flex;flex-wrap:wrap;gap:5px;padding:8px;border:1px solid #dbe3de;border-radius:10px;background:#fbfcfb;min-height:46px}
-    .chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:4px 4px 4px 8px;border-radius:7px;background:#f0f5f1;border:1px solid #dfe9e2;color:#3e5a49;cursor:grab;user-select:none}
-    .chip.top{background:#dcebe1;border-color:#c3d9ca;color:#24493a;font-weight:650}.chip small{color:#8a9a90;font-size:9px;font-weight:700}
-    .chip button{border:0;background:transparent;color:#86978d;font-size:13px;line-height:1;padding:0 3px;border-radius:4px}.chip button:hover{color:var(--danger);background:#fff}
-    .chip.dragging{opacity:.4}.chip.over{outline:2px solid var(--accent)}
-    .chips input{flex:1;min-width:140px;border:0;background:transparent;padding:4px;box-shadow:none}.chips input:focus{box-shadow:none}
-    .warns{margin-top:12px;display:grid;gap:6px}.warns p{margin:0;font-size:11.5px;padding:7px 10px;border-radius:8px;background:var(--warnBg);color:#7a5714}
-    .ed-nav{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid var(--line);background:#fafcfa;gap:8px;flex-wrap:wrap}
-    .export-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.export-bar select{width:auto}
-    .meta-line{font-size:10.5px;color:var(--muted)}
-    .modal{position:fixed;inset:0;background:rgba(18,28,24,.42);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}.modal.on{display:flex}
-    .modal-card{background:#fff;border-radius:16px;max-width:560px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 30px 80px rgba(0,0,0,.25)}
-    .prov{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}.prov label{border:1px solid var(--line);border-radius:10px;padding:9px;font-size:12px;font-weight:700;cursor:pointer;display:flex;gap:7px;align-items:flex-start}
-    .prov label small{display:block;font-weight:500;color:var(--muted);font-size:10.5px}.prov input{accent-color:var(--accent);margin-top:2px}.prov label:has(input:checked){border-color:var(--accent);background:var(--accent2)}
-    .keystate{font-size:11px;margin-top:5px}.keystate.ok{color:var(--ok)}.keystate.no{color:var(--warn)}
-    .footer{display:flex;justify-content:space-between;gap:20px;padding:22px 3px 0;color:#88928d;font-size:10.5px;line-height:1.7}.footer a{color:#587763}
-    .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;display:inline-block;animation:sp .7s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
-    .hidden{display:none!important}
-    @media(max-width:1000px){.workspace{grid-template-columns:1fr}.queue{max-height:340px}}
-    @media(max-width:600px){.shell{padding:0 12px 24px}.pill.engine{display:none}.ed-top{grid-template-columns:1fr}.preview{width:100%;height:200px}.grid2{grid-template-columns:1fr}.footer{flex-direction:column}}
-  </style>
+  <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
 <div class="shell">
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div><strong>Stock Metadata Studio</strong><span>Adobe Stock · Freepik · Vecteezy</span></div></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div><strong>Stock Metadata Studio</strong><span>Adobe · Shutterstock · Freepik · Vecteezy · Dreamstime · 123RF · Pond5 · iStock</span></div></div>
     <div class="top-actions">
+      <span class="pill usage" id="usagePill" title="Token yang dipakai semua aset di workspace ini (dari respons API)">Σ <b id="usageText">0 token</b></span>
       <span class="pill engine" id="enginePill"><i class="dot" id="engineDot"></i><span id="engineText">Memuat…</span></span>
       <button class="btn" id="openSettings" type="button">⚙ Pengaturan AI</button>
     </div>
@@ -99,8 +21,8 @@
   <section class="workspace">
     <!-- LEFT: input + queue -->
     <article class="panel">
-      <div class="panel-head"><div><h2 class="panel-title">1 · Tambah aset</h2><p class="panel-sub">Seret banyak file sekaligus, atau ketik deskripsi.</p></div>
-        <div class="seg" role="tablist"><button type="button" class="on" data-mode="files">File</button><button type="button" data-mode="text">Teks</button></div></div>
+      <div class="panel-head"><div><h2 class="panel-title">1 · Tambah aset</h2><p class="panel-sub">Seret file, buka folder, atau ketik deskripsi.</p></div>
+        <div class="seg three" role="tablist"><button type="button" class="on" data-mode="files">File</button><button type="button" data-mode="folder">Folder</button><button type="button" data-mode="text">Teks</button></div></div>
       <div class="panel-body">
         <div id="modeFiles">
           <label class="drop" id="drop" tabindex="0">
@@ -109,7 +31,15 @@
             <span>JPG · PNG · WEBP · SVG · EPS/AI (+ JPG pratinjau bernama sama) · MP4/MOV</span>
             <input id="fileInput" type="file" multiple accept="image/*,video/*,.svg,.eps,.ai" hidden />
           </label>
-          <p class="hint">EPS/AI tidak bisa dibaca browser. Sertakan JPG/PNG pratinjau dengan <b>nama yang sama</b> (mis. <code>bunga.eps</code> + <code>bunga.jpg</code>) agar AI bisa melihat gambarnya.</p>
+          <p class="hint">Untuk <b>menulis metadata langsung ke file</b> (IPTC/XMP, dibaca otomatis oleh Adobe, Shutterstock, iStock), pakai tab <b>Folder</b>.</p>
+        </div>
+        <div id="modeFolder" class="hidden">
+          <div class="field"><label for="folderPath">Folder aset</label>
+            <div class="path-row"><input id="folderPath" type="text" placeholder="mis. D:\Stock\Upload-Desember" autocomplete="off" /><button class="btn hidden" id="pickFolder" type="button">Pilih…</button></div></div>
+          <label class="check"><input type="checkbox" id="scanRecursive" /> Termasuk subfolder (maks. 4 tingkat)</label>
+          <label class="check" style="margin-top:6px"><input type="checkbox" id="scanEmbedded" checked /> Pakai metadata yang sudah ada di file (hemat biaya AI)</label>
+          <button class="btn" id="scanBtn" type="button" style="width:100%;margin-top:10px">Pindai folder</button>
+          <p class="hint">Pratinjau dibaca langsung dari disk dan tidak hilang saat aplikasi ditutup. JPG/PNG bisa diberi metadata lewat <b>✎ Tulis ke file</b>; EPS/AI/SVG/video tetap memakai CSV.</p>
         </div>
         <div id="modeText" class="hidden">
           <div class="field"><label for="textInput">Satu aset per baris</label>
@@ -121,6 +51,10 @@
         <details class="opts" open>
           <summary>Pengaturan metadata</summary>
           <div class="inner">
+            <div class="field"><span class="lbl">Preset niche</span>
+              <div class="preset-row"><select id="presetSelect" aria-label="Preset"><option value="">— pilih preset —</option></select>
+                <button class="btn sm" id="presetSave" type="button" title="Simpan pengaturan saat ini sebagai preset">Simpan</button>
+                <button class="btn sm danger" id="presetDelete" type="button" title="Hapus preset terpilih">Hapus</button></div></div>
             <div class="field"><span class="lbl">Mesin</span>
               <div class="seg" id="engineSeg"><button type="button" data-engine="ai">AI Vision</button><button type="button" data-engine="local">Lokal (offline)</button></div>
               <p class="hint" id="engineHint"></p></div>
@@ -133,6 +67,7 @@
               <div class="field"><label for="titleMax">Maks. karakter judul</label><input id="titleMax" type="number" min="30" max="200" value="70" /></div>
             </div>
             <div class="field"><label for="extraKeywords">Keyword wajib (ditaruh paling depan)</label><input id="extraKeywords" type="text" placeholder="mis. bali, copy space" /></div>
+            <div class="field"><label for="hintTemplate">Petunjuk default untuk semua aset</label><input id="hintTemplate" type="text" placeholder="mis. lokasi: Ubud, Bali · spesies: Frangipani" /></div>
             <div class="field"><label class="check"><input type="checkbox" id="aiGenerated" /> Aset dibuat dengan Generative AI</label>
               <div id="aiGenBox" class="hidden" style="margin-top:8px"><label for="aiModel" class="lbl">Tool/model AI (kolom Model Freepik)</label><input id="aiModel" type="text" placeholder="mis. Midjourney 7" />
               <p class="hint">Adobe Stock: centang juga opsi "Created using generative AI tools" saat submit. Freepik: isi Prompt per aset.</p></div></div>
@@ -145,33 +80,47 @@
             <button class="btn hidden" id="stopBtn" type="button">■ Stop</button>
           </div>
           <div class="progress" id="progress"><i id="progressBar"></i></div>
+          <div class="estimate" id="estimate"></div>
           <div class="notice" id="notice" role="status" aria-live="polite"></div>
         </div>
       </div>
-      <div class="queue-head"><span><b id="qCount">0</b> aset · <b id="qDone">0</b> selesai · <b id="qErr">0</b> gagal</span>
-        <span><button class="linkbtn" id="regenAll" type="button">Ulangi semua</button> · <button class="linkbtn" id="clearAll" type="button" style="color:var(--danger)">Hapus semua</button></span></div>
+      <div class="queue-head"><span><b id="qCount">0</b> aset · <b id="qDone">0</b> selesai · <b id="qErr">0</b> gagal · <b id="qWarn">0</b> perlu dicek</span></div>
+      <div class="queue-tools">
+        <select id="queueFilter" aria-label="Filter antrean">
+          <option value="all">Semua</option><option value="pending">Belum diproses</option><option value="error">Gagal</option><option value="attention">Perlu dicek (skor &lt; 80)</option><option value="done">Selesai</option><option value="folder">Dari folder</option>
+        </select>
+        <input id="queueSearch" type="search" placeholder="Cari nama file / judul…" aria-label="Cari" />
+      </div>
       <div class="queue" id="queue"></div>
+      <div class="queue-foot">
+        <span id="filterInfo"></span>
+        <span><button class="linkbtn" id="bulkOpen" type="button">Edit massal</button> · <button class="linkbtn" id="regenAll" type="button">Ulangi yang tampil</button> · <button class="linkbtn" id="removeShown" type="button" style="color:var(--danger)">Hapus yang tampil</button></span>
+      </div>
     </article>
 
     <!-- RIGHT: editor -->
     <article class="panel">
       <div class="panel-head">
-        <div><h2 class="panel-title">2 · Tinjau & ekspor</h2><p class="panel-sub">Edit hasil, urutkan keyword dengan drag, lalu unduh CSV.</p></div>
+        <div><h2 class="panel-title">2 · Tinjau & ekspor</h2><p class="panel-sub">Edit, cek kualitas per platform, lalu unduh CSV atau tulis ke file.</p></div>
         <div class="export-bar">
-          <select id="exportFormat" aria-label="Format ekspor"><option value="adobe">Adobe Stock CSV</option><option value="freepik">Freepik CSV</option><option value="vecteezy">Vecteezy CSV</option><option value="generic">Semua kolom (Excel)</option></select>
+          <select id="exportFormat" aria-label="Platform tujuan"></select>
           <select id="vecteezyLicense" class="hidden" aria-label="Lisensi Vecteezy"><option value="pro">Pro</option><option value="free">Free</option></select>
+          <button class="btn hidden" id="customEdit" type="button">Atur kolom…</button>
+          <button class="btn" id="qcBtn" type="button" title="Cek aturan platform + judul/keyword/gambar kembar untuk semua aset">✓ Cek kualitas</button>
+          <button class="btn" id="embedBtn" type="button" title="Tulis judul, deskripsi & keyword (IPTC/XMP) ke file JPG/PNG dari Mode Folder">✎ Tulis ke file</button>
           <button class="btn primary" id="exportBtn" type="button">↓ Unduh CSV</button>
         </div>
       </div>
+      <div class="platform-note" id="platformNote"></div>
 
-      <div class="empty" id="emptyState"><h3>Belum ada aset</h3><p>Tambahkan file di panel kiri, pilih mesin AI atau Lokal, lalu tekan <b>Generate metadata</b>. Semua hasil tersimpan otomatis di browser ini.</p>
-        <div class="steps"><span>① Seret file</span><span>② Generate</span><span>③ Tinjau keyword</span><span>④ Unduh CSV</span></div></div>
+      <div class="empty" id="emptyState"><h3>Belum ada aset</h3><p>Seret file atau buka folder di panel kiri, pilih mesin AI atau Lokal, lalu tekan <b>Generate metadata</b>. Semua hasil tersimpan otomatis di komputer ini.</p>
+        <div class="steps"><span>① Tambah aset</span><span>② Generate</span><span>③ Cek kualitas</span><span>④ CSV / Tulis ke file</span></div></div>
 
       <div class="editor" id="editor">
         <div class="ed-top">
           <div class="preview" id="edPreview"></div>
           <div>
-            <div class="field"><div class="row-between"><label for="edFilename" class="lbl" style="margin:0">Filename (harus sama persis dengan file yang diupload)</label><span class="badge" id="edStatus"></span></div><input id="edFilename" type="text" /></div>
+            <div class="field"><div class="row-between"><label for="edFilename" class="lbl" style="margin:0">Filename (harus sama persis dengan file yang diupload)</label><span class="badge" id="edStatus"></span></div><input id="edFilename" type="text" /><p class="hint hidden" id="edPath"></p></div>
             <div class="grid2">
               <div class="field"><label for="edKind">Jenis aset</label><select id="edKind"><option value="photo">Photo</option><option value="vector">Vector</option><option value="illustration">Illustration</option><option value="video">Video</option><option value="3d">3D render</option></select></div>
               <div class="field"><label for="edCategory">Kategori Adobe</label><select id="edCategory"></select></div>
@@ -182,7 +131,7 @@
         <div class="ed-body">
           <div class="notice error" id="edError"></div>
           <div class="field"><div class="row-between"><label for="edTitle" class="lbl" style="margin:0">Title</label><span><span class="count" id="edTitleCount"></span> · <button class="linkbtn" data-copy="title" type="button">Salin</button></span></div><input id="edTitle" type="text" maxlength="200" /></div>
-          <div class="field"><div class="row-between"><label for="edDesc" class="lbl" style="margin:0">Description <span class="meta-line">(dipakai Vecteezy)</span></label><span><span class="count" id="edDescCount"></span> · <button class="linkbtn" data-copy="description" type="button">Salin</button></span></div><textarea id="edDesc" rows="2" maxlength="200"></textarea></div>
+          <div class="field"><div class="row-between"><label for="edDesc" class="lbl" style="margin:0">Description <span class="meta-line">(Vecteezy, Dreamstime, Pond5, iStock, file)</span></label><span><span class="count" id="edDescCount"></span> · <button class="linkbtn" data-copy="description" type="button">Salin</button></span></div><textarea id="edDesc" rows="2" maxlength="200"></textarea></div>
           <div class="field"><div class="row-between"><span class="lbl" style="margin:0">Keywords — 10 teratas paling berpengaruh, drag untuk mengurutkan</span><span><span class="count" id="edKwCount"></span> · <button class="linkbtn" id="kwBulkToggle" type="button">Edit teks</button> · <button class="linkbtn" data-copy="keywords" type="button">Salin</button></span></div>
             <div class="chips" id="chips"></div>
             <textarea id="kwBulk" class="hidden" rows="5" placeholder="keyword, keyword, keyword"></textarea></div>
@@ -190,6 +139,7 @@
             <div class="field"><label for="edReleases">Releases (Adobe, opsional)</label><input id="edReleases" type="text" placeholder="Nama model/property release" /></div>
             <div class="field"><label for="edPrompt">Prompt (Freepik, konten AI)</label><input id="edPrompt" type="text" placeholder="Prompt yang dipakai saat generate" /></div>
           </div>
+          <div class="qc" id="qcBox"><div class="qc-head"><span id="qcTitle">Kualitas</span><span class="score s-none" id="qcScore"></span></div><div class="qc-list" id="qcList"></div></div>
           <div class="warns" id="edWarns"></div>
           <p class="meta-line" id="edEngine"></p>
         </div>
@@ -202,21 +152,17 @@
     </article>
   </section>
 
-  <footer class="footer"><div>Stock Metadata Studio v0.3.1 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (maks. 1024px) ke penyedia yang Anda pilih memakai API key Anda.</div>
+  <footer class="footer"><div>Stock Metadata Studio v0.5.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
     <div style="text-align:right">Bukan alat persetujuan resmi platform. Selalu tinjau sebelum submit.<br/><a href="https://helpx.adobe.com/stock/contributor/help/csv-upload.html" target="_blank" rel="noreferrer">Panduan CSV Adobe Stock ↗</a></div></footer>
 </div>
 
 <!-- Settings modal -->
 <div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="setTitle">
-  <div class="modal-card">
-    <div class="panel-head"><div><h2 class="panel-title" id="setTitle">Pengaturan AI</h2><p class="panel-sub">API key disimpan di file lokal komputer ini dan tidak pernah dikirim balik ke browser.</p></div><button class="btn ghost" id="closeSettings" type="button" aria-label="Tutup">✕</button></div>
+  <div class="modal-card wide">
+    <div class="panel-head"><div><h2 class="panel-title" id="setTitle">Pengaturan AI</h2><p class="panel-sub">API key disimpan di file lokal komputer ini dan tidak pernah dikirim balik ke browser.</p></div><button class="btn ghost" data-close type="button" aria-label="Tutup">✕</button></div>
     <div class="panel-body">
       <span class="lbl">Penyedia AI</span>
-      <div class="prov">
-        <label><input type="radio" name="provider" value="gemini" /><span>Google Gemini<small>Ada kuota gratis</small></span></label>
-        <label><input type="radio" name="provider" value="openai" /><span>OpenAI<small>GPT vision</small></span></label>
-        <label><input type="radio" name="provider" value="anthropic" /><span>Anthropic<small>Claude</small></span></label>
-      </div>
+      <div class="prov" id="provList" role="radiogroup" aria-label="Penyedia AI"></div>
       <div class="field"><div class="row-between"><label for="setModelPick" class="lbl" style="margin:0">Model</label><button class="linkbtn" id="fetchModels" type="button">↻ Ambil daftar terbaru dari API</button></div>
         <select id="setModelPick"></select>
         <input id="setModel" type="text" autocomplete="off" class="hidden" style="margin-top:6px" placeholder="Ketik ID model, mis. gemini-4-hydrogen" />
@@ -224,513 +170,61 @@
       <div class="field"><label for="setKey">API key</label><input id="setKey" type="password" autocomplete="off" placeholder="Tempel API key baru (kosongkan untuk mempertahankan)" />
         <div class="keystate" id="keyState"></div>
         <p class="hint" id="keyLink"></p></div>
-      <div class="field"><label for="setConc">Permintaan paralel (1–6)</label><input id="setConc" type="number" min="1" max="6" value="3" /><p class="hint">Turunkan ke 1–2 jika sering kena rate limit (kuota gratis).</p></div>
+      <div class="field hidden" id="baseField"><label for="setBase">Alamat endpoint (OpenAI-compatible)</label><input id="setBase" type="text" inputmode="url" autocomplete="off" spellcheck="false" />
+        <p class="hint">Contoh: Ollama <code>http://localhost:11434/v1</code>, LM Studio <code>http://localhost:1234/v1</code>. Kosongkan untuk default.</p></div>
+      <div class="field"><span class="lbl">Penyedia cadangan (opsional)</span>
+        <div class="fallback" id="fallbackList"></div>
+        <p class="hint">Jika penyedia utama kena rate limit, kuota habis, down, atau key ditolak, aset otomatis diproses cadangan secara berurutan. Hanya penyedia yang sudah siap (✓) yang dipakai.</p></div>
+      <div class="field"><span class="lbl">Alat pratinjau opsional</span><div class="keystate" id="gsState"></div><div class="keystate" id="ffState"></div></div>
+      <div class="grid2">
+        <div class="field"><label for="setConc">Permintaan paralel (1–6)</label><input id="setConc" type="number" min="1" max="6" value="3" /><p class="hint">Otomatis turun saat kena rate limit.</p></div>
+        <div class="field"><label for="setPreview">Gambar yang dikirim ke AI</label><select id="setPreview"><option value="768">Hemat · 768 px (disarankan)</option><option value="1024">Detail · 1024 px</option></select><p class="hint">768 px: token gambar Gemini ~4× lebih sedikit.</p></div>
+      </div>
+      <div class="field"><span class="lbl">Harga model ini (USD per 1 juta token) — opsional</span>
+        <div class="price-row"><input id="setPriceIn" type="number" min="0" step="0.001" placeholder="Input, mis. 0.10" aria-label="Harga input" /><input id="setPriceOut" type="number" min="0" step="0.001" placeholder="Output, mis. 0.40" aria-label="Harga output" /></div>
+        <p class="hint">Lihat halaman harga penyedia. Token selalu dihitung dari respons API; harga hanya untuk konversi ke $.</p></div>
       <div class="notice" id="setNotice"></div>
       <div class="run-row"><button class="btn" id="clearKey" type="button">Hapus key</button><button class="btn" id="testBtn" type="button">Tes koneksi</button><button class="btn primary" id="saveSettings" type="button">Simpan</button></div>
     </div>
   </div>
 </div>
 
-<script>
-"use strict";
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const STORE_ITEMS = 'sms.v2.items', STORE_OPTS = 'sms.v2.options';
-const ANALYSIS_PX = 1024, THUMB_PX = 240;
-const VECTOR_EXT = ['eps', 'ai'], VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v'], IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'];
-const PROVIDERS = {
-  // Gemini 3.5 → terbaru (diverifikasi Des 2026). Model 1.x/2.x sudah dihentikan Google.
-  gemini: { label: 'Gemini', link: 'https://aistudio.google.com/apikey', hint: 'Untuk ratusan file: 3.8 Flash (seimbang) atau 3.5 Flash-Lite (paling murah).',
-    models: [
-      { id: 'gemini-4-hydrogen', note: 'Terbaru · default umum Gemini 4', group: 'Gemini 4' },
-      { id: 'gemini-4-carbon', note: 'Penalaran berat (lebih mahal)', group: 'Gemini 4' },
-      { id: 'gemini-4-neon', note: 'Penalaran berat (lebih mahal)', group: 'Gemini 4' },
-      { id: 'gemini-4-argon', note: 'Deprecated → dialihkan ke 4 Carbon mulai 15 Des 2026', group: 'Gemini 4' },
-      { id: 'gemini-3.8-flash', note: 'Rekomendasi · GA · seimbang cepat/akurat', group: 'Gemini 3.x' },
-      { id: 'gemini-3.5-flash-lite', note: 'GA · paling murah, untuk batch besar', group: 'Gemini 3.x' },
-      { id: 'gemini-3.6-flash', note: 'Generasi sebelumnya · masih aktif', group: 'Gemini 3.x' },
-      { id: 'gemini-3.7-flash', note: 'Deprecated → dialihkan ke 3.8 Flash', group: 'Gemini 3.x' },
-      { id: 'gemini-3.5-flash', note: 'Deprecated → dialihkan ke 3.6 Flash', group: 'Gemini 3.x' },
-    ] },
-  openai: { label: 'OpenAI', models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o'], link: 'https://platform.openai.com/api-keys', hint: 'Model *-mini cukup untuk metadata.' },
-  anthropic: { label: 'Claude', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], link: 'https://console.anthropic.com/settings/keys', hint: 'Opus 5.5 paling akurat; Haiku 5.5 jauh lebih murah untuk batch besar.' },
-};
+<!-- Bulk edit modal -->
+<div class="modal" id="bulkModal" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
+  <div class="modal-card">
+    <div class="panel-head"><div><h2 class="panel-title" id="bulkTitle">Edit massal</h2><p class="panel-sub" id="bulkSub"></p></div><button class="btn ghost" data-close type="button" aria-label="Tutup">✕</button></div>
+    <div class="panel-body bulk-grid">
+      <div class="field"><label for="bulkAdd">Tambah keyword</label><input id="bulkAdd" type="text" placeholder="mis. bali, indonesia" />
+        <label class="check" style="margin-top:6px"><input type="checkbox" id="bulkAddFront" checked /> Taruh di depan (paling berpengaruh)</label></div>
+      <div class="field"><label for="bulkRemove">Hapus keyword</label><input id="bulkRemove" type="text" placeholder="mis. stock, photo" /></div>
+      <div class="grid2">
+        <div class="field"><label for="bulkCategory">Set kategori Adobe</label><select id="bulkCategory"><option value="">— tidak diubah —</option></select></div>
+        <div class="field"><label for="bulkHint">Set petunjuk AI</label><input id="bulkHint" type="text" placeholder="kosong = tidak diubah" /></div>
+      </div>
+      <div class="field"><label class="check"><input type="checkbox" id="bulkTrim" /> Potong keyword ke jumlah maksimum platform terpilih</label></div>
+      <div class="notice" id="bulkNotice"></div>
+      <div class="run-row"><button class="btn" data-close type="button">Batal</button><button class="btn primary" id="bulkApply" type="button">Terapkan</button></div>
+    </div>
+  </div>
+</div>
 
-let items = [];
-let selected = null;
-let categories = [];
-let settings = null;
-let running = false, stopRequested = false;
-let opts = { engine: 'ai', language: 'en', assetType: 'auto', style: 'none', background: 'none', keywordTarget: 45, titleMax: 70, extraKeywords: '', aiGenerated: false, aiModel: '', exportFormat: 'adobe', vecteezyLicense: 'pro' };
+<!-- Custom CSV template modal -->
+<div class="modal" id="customModal" role="dialog" aria-modal="true" aria-labelledby="customTitle">
+  <div class="modal-card wide">
+    <div class="panel-head"><div><h2 class="panel-title" id="customTitle">Template CSV kustom</h2><p class="panel-sub">Untuk platform lain, atau saat format portal berubah.</p></div><button class="btn ghost" data-close type="button" aria-label="Tutup">✕</button></div>
+    <div class="panel-body">
+      <div class="field"><label for="customCols">Satu kolom per baris: <code>Header = isi</code></label>
+        <textarea id="customCols" rows="8" spellcheck="false"></textarea>
+        <p class="hint">Token: <code>{filename}</code> <code>{title}</code> <code>{description}</code> <code>{description_or_title}</code> <code>{keywords}</code> <code>{keywords_space}</code> <code>{keywords_semicolon}</code> <code>{keyword_count}</code> <code>{category_id}</code> <code>{category}</code> <code>{shutterstock_category}</code> <code>{kind}</code> <code>{releases}</code> <code>{prompt}</code> <code>{model}</code>. Teks lain ditulis apa adanya (mis. <code>License = pro</code>).</p></div>
+      <div class="grid2">
+        <div class="field"><label for="customDelim">Pemisah</label><select id="customDelim"><option value=",">Koma ( , )</option><option value=";">Titik koma ( ; )</option><option value="tab">Tab</option></select></div>
+        <div class="field"><label class="check" style="margin-top:24px"><input type="checkbox" id="customBom" /> Tambah BOM (untuk Excel)</label></div>
+      </div>
+      <div class="run-row"><button class="btn" data-close type="button">Tutup</button><button class="btn primary" id="customSave" type="button">Simpan template</button></div>
+    </div>
+  </div>
+</div>
 
-// ------------------------------------------------------------------ utils
-const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-const extOf = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
-const stemOf = (name) => (name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name).toLowerCase();
-const kindFromExt = (ext) => VECTOR_EXT.includes(ext) || ext === 'svg' ? 'vector' : VIDEO_EXT.includes(ext) ? 'video' : 'photo';
-function el(tag, attrs = {}, ...children) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
-  }
-  children.flat().forEach(c => c != null && n.append(c));
-  return n;
-}
-function notify(msg, kind = 'success', target = '#notice') {
-  const n = $(target); n.textContent = msg; n.className = `notice show ${kind}`;
-  clearTimeout(n._t); if (kind !== 'error') n._t = setTimeout(() => n.className = 'notice', 6000);
-}
-async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const ct = res.headers.get('content-type') || '';
-  const data = ct.includes('json') ? await res.json().catch(() => ({})) : null;
-  if (!res.ok) { const e = new Error((data && data.error) || `HTTP ${res.status}`); e.status = res.status; throw e; }
-  return data ?? res;
-}
-async function copyText(text, label) {
-  try { await navigator.clipboard.writeText(text); }
-  catch { const a = el('textarea'); a.value = text; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
-  notify(`${label} disalin.`);
-}
-
-// ------------------------------------------------------------------ persistence
-let saveTimer = null;
-function persist() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const slim = items.map(({ image, ...rest }) => ({ ...rest, status: rest.status === 'working' ? 'pending' : rest.status, hadImage: rest.hadImage || !!image }));
-    try { localStorage.setItem(STORE_ITEMS, JSON.stringify(slim)); }
-    catch { try { localStorage.setItem(STORE_ITEMS, JSON.stringify(slim.map(i => ({ ...i, thumb: '' })))); } catch { /* storage full: keep in memory only */ } }
-    localStorage.setItem(STORE_OPTS, JSON.stringify(opts));
-  }, 250);
-}
-function restore() {
-  try { Object.assign(opts, JSON.parse(localStorage.getItem(STORE_OPTS) || '{}')); } catch {}
-  try { items = (JSON.parse(localStorage.getItem(STORE_ITEMS) || '[]') || []).filter(i => i && i.uid); } catch { items = []; }
-}
-
-// ------------------------------------------------------------------ media → JPEG
-function drawToJpeg(source, w, h, maxPx, quality) {
-  const scale = Math.min(1, maxPx / Math.max(w, h));
-  const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
-  const c = el('canvas'); c.width = cw; c.height = ch;
-  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch); ctx.drawImage(source, 0, 0, cw, ch);
-  return c.toDataURL('image/jpeg', quality);
-}
-function loadSvg(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file); const img = new Image();
-    img.onload = () => resolve({ src: img, w: img.naturalWidth || 1024, h: img.naturalHeight || 1024, done: () => URL.revokeObjectURL(url) });
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('SVG tidak bisa dirender')); };
-    img.src = url;
-  });
-}
-function loadVideoFrame(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file); const v = el('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
-    const fail = (m) => { URL.revokeObjectURL(url); reject(new Error(m)); };
-    const t = setTimeout(() => fail('Video timeout'), 20000);
-    v.onloadedmetadata = () => { v.currentTime = Math.min(1.5, (v.duration || 2) * 0.3); };
-    v.onseeked = () => { clearTimeout(t); resolve({ src: v, w: v.videoWidth, h: v.videoHeight, done: () => URL.revokeObjectURL(url) }); };
-    v.onerror = () => { clearTimeout(t); fail('Codec video tidak didukung browser'); };
-    v.src = url;
-  });
-}
-async function makePreview(file) {
-  const ext = extOf(file.name);
-  let media;
-  if (ext === 'svg') media = await loadSvg(file);
-  else if (VIDEO_EXT.includes(ext) || file.type.startsWith('video/')) media = await loadVideoFrame(file);
-  else { const bmp = await createImageBitmap(file); media = { src: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close() }; }
-  try {
-    const analysis = drawToJpeg(media.src, media.w, media.h, ANALYSIS_PX, 0.85);
-    const thumb = drawToJpeg(media.src, media.w, media.h, THUMB_PX, 0.72);
-    return { image: { mime: 'image/jpeg', data: analysis.split(',')[1] }, thumb, width: media.w, height: media.h };
-  } finally { media.done(); }
-}
-
-// ------------------------------------------------------------------ adding assets
-async function addFiles(fileList) {
-  const files = [...fileList].filter(f => f.size > 0);
-  if (!files.length) return;
-  // Group by stem so "flower.eps" + "flower.jpg" become one asset.
-  const groups = new Map();
-  for (const f of files) { const k = stemOf(f.name); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
-  const rank = (f) => { const e = extOf(f.name); return VECTOR_EXT.includes(e) ? 0 : e === 'svg' ? 1 : VIDEO_EXT.includes(e) ? 2 : 3; };
-  const previewRank = (f) => { const e = extOf(f.name); return IMAGE_EXT.includes(e) ? 0 : e === 'svg' ? 1 : VIDEO_EXT.includes(e) ? 2 : 9; };
-  let added = 0, attached = 0, noPreview = 0;
-  notify(`Menyiapkan ${files.length} file…`, 'info');
-  for (const [stem, group] of groups) {
-    const main = [...group].sort((a, b) => rank(a) - rank(b))[0];
-    const previewFile = [...group].sort((a, b) => previewRank(a) - previewRank(b))[0];
-    const canPreview = previewRank(previewFile) < 9;
-    // A preview dropped later for an existing EPS item is attached to it.
-    const existing = items.find(i => stemOf(i.filename) === stem && !i.image && VECTOR_EXT.includes(extOf(i.filename)) && !VECTOR_EXT.includes(extOf(main.name)));
-    let prev = null;
-    if (canPreview) { try { prev = await makePreview(previewFile); } catch (e) { console.warn(e); } }
-    if (existing && prev) { Object.assign(existing, { image: prev.image, thumb: prev.thumb, hadImage: true }); attached++; continue; }
-    if (items.some(i => i.filename === main.name)) continue; // already in queue
-    if (!prev) noPreview++;
-    items.push({ uid: uid(), filename: main.name, files: group.map(f => f.name), kind: kindFromExt(extOf(main.name)), hint: '', thumb: prev?.thumb || '', image: prev?.image || null, hadImage: !!prev,
-      orientation: prev ? (prev.width > prev.height * 1.05 ? 'landscape' : prev.height > prev.width * 1.05 ? 'portrait' : 'square') : 'none',
-      status: 'pending', error: '', meta: null, releases: '', prompt: '' });
-    added++;
-  }
-  if (!selected && items.length) selected = items[0].uid;
-  renderAll(); persist();
-  const parts = [`${added} aset ditambahkan`];
-  if (attached) parts.push(`${attached} pratinjau dipasangkan`);
-  if (noPreview) parts.push(`${noPreview} tanpa pratinjau (AI hanya baca nama file/petunjuk)`);
-  notify(parts.join(' · ') + '. Klik **Generate metadata** untuk mulai.'.replace(/\*\*/g, ''), noPreview ? 'info' : 'success');
-}
-function addTextLines() {
-  const lines = $('#textInput').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if (!lines.length) return notify('Tulis minimal satu baris.', 'error');
-  for (const line of lines.slice(0, 500)) {
-    const [a, b] = line.includes('|') ? line.split('|').map(s => s.trim()) : ['', line];
-    items.push({ uid: uid(), filename: a, files: [], kind: a ? kindFromExt(extOf(a)) : (opts.assetType === 'auto' ? 'photo' : opts.assetType), hint: b, thumb: '', image: null, hadImage: false, orientation: 'none', status: 'pending', error: '', meta: null, releases: '', prompt: '' });
-  }
-  $('#textInput').value = '';
-  if (!selected) selected = items[0].uid;
-  renderAll(); persist(); notify(`${lines.length} aset teks ditambahkan.`);
-}
-
-// ------------------------------------------------------------------ generation
-function requestOptions(item) {
-  return {
-    language: opts.language, asset_type: opts.assetType === 'auto' ? item.kind : opts.assetType, style: opts.style, background: opts.background,
-    orientation: item.orientation || 'none', extra_keywords: opts.extraKeywords, keyword_target: +opts.keywordTarget || 45, title_max: +opts.titleMax || 70, ai_generated: !!opts.aiGenerated,
-  };
-}
-async function processItem(item) {
-  item.status = 'working'; item.error = ''; renderQueueItem(item); if (item.uid === selected) renderEditor();
-  try {
-    const meta = await api('/api/analyze', { filename: item.filename, hint: item.hint, image: opts.engine === 'ai' ? item.image : null, engine: opts.engine, options: requestOptions(item) });
-    if (opts.engine === 'ai' && !item.image && item.hadImage) meta.warnings.unshift('Pratinjau hilang setelah halaman dimuat ulang — AI hanya membaca teks. Seret ulang file untuk analisis gambar.');
-    item.meta = meta; item.status = 'done';
-  } catch (e) {
-    item.status = 'error'; item.error = e.message || 'Gagal';
-    if (e.status === 401 || /API key/i.test(item.error)) stopRequested = true; // no point retrying the rest
-  }
-  renderQueueItem(item); updateCounts(); if (item.uid === selected) renderEditor(); persist();
-}
-async function run(targets) {
-  if (running) return;
-  if (!targets.length) return notify('Tidak ada aset yang perlu diproses. Tambahkan file atau pilih "Ulangi semua".', 'info');
-  if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].has_key) { openSettings(); return notify('Isi API key dulu, atau pilih mesin Lokal.', 'error'); }
-  running = true; stopRequested = false; setRunning(true);
-  const total = targets.length; let finished = 0; const queue = [...targets];
-  const conc = opts.engine === 'ai' ? (settings?.concurrency || 3) : 8;
-  const bar = $('#progressBar'); $('#progress').classList.add('on'); bar.style.width = '0%';
-  const worker = async () => {
-    while (queue.length && !stopRequested) {
-      await processItem(queue.shift());
-      finished++; bar.style.width = `${Math.round(finished / total * 100)}%`;
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(conc, total) }, worker));
-  running = false; setRunning(false);
-  setTimeout(() => $('#progress').classList.remove('on'), 800);
-  const errs = targets.filter(i => i.status === 'error');
-  if (errs.length) notify(`${finished - errs.length}/${total} berhasil. ${errs.length} gagal — contoh: ${errs[0].error}`, 'error');
-  else if (stopRequested) notify(`Dihentikan. ${finished}/${total} diproses.`, 'info');
-  else notify(`${total} aset selesai. Tinjau keyword sebelum ekspor.`);
-}
-function updateRunLabel() {
-  if (running) return;
-  const n = items.filter(i => i.status === 'pending' || i.status === 'error').length;
-  $('#runBtn').textContent = n ? `Generate metadata (${n} aset) ↗` : 'Generate metadata ↗';
-}
-function setRunning(on) {
-  $('#runBtn').disabled = on; $('#stopBtn').classList.toggle('hidden', !on);
-  if (on) $('#runBtn').innerHTML = '<span class="spin"></span> Memproses…'; else updateRunLabel();
-}
-
-// ------------------------------------------------------------------ rendering: queue
-const STATUS = { pending: ['Belum diproses', 'b-pending'], working: ['Proses', 'b-working'], done: ['Selesai', 'b-done'], error: ['Gagal', 'b-error'] };
-function thumbEl(item, cls = 'thumb') {
-  const t = el('div', { class: cls });
-  if (item.thumb) t.style.backgroundImage = `url("${item.thumb}")`; else t.textContent = (extOf(item.filename) || 'TXT').toUpperCase();
-  return t;
-}
-function queueRow(item) {
-  const [label, cls] = STATUS[item.status] || STATUS.pending;
-  const sub = item.status === 'error' ? item.error : item.meta?.title || item.hint || (item.files?.length > 1 ? item.files.join(' + ') : (item.image ? 'Siap dianalisis' : 'Tanpa pratinjau'));
-  return el('div', { class: `qi${item.uid === selected ? ' sel' : ''}`, 'data-uid': item.uid, onclick: () => select(item.uid) },
-    thumbEl(item), el('div', {}, el('div', { class: 'name', text: item.filename || '(tanpa nama file)' }), el('div', { class: 'sub', text: sub, title: sub })),
-    el('span', { class: `badge ${cls}`, text: label }));
-}
-function renderQueueItem(item) {
-  const old = $(`.qi[data-uid="${item.uid}"]`); if (old) old.replaceWith(queueRow(item));
-}
-function renderQueue() { const q = $('#queue'); q.replaceChildren(...items.map(queueRow)); updateCounts(); }
-function updateCounts() { updateRunLabel();
-  $('#qCount').textContent = items.length; $('#qDone').textContent = items.filter(i => i.status === 'done').length; $('#qErr').textContent = items.filter(i => i.status === 'error').length;
-}
-
-// ------------------------------------------------------------------ rendering: editor
-const current = () => items.find(i => i.uid === selected);
-function select(id) { selected = id; $$('.qi').forEach(n => n.classList.toggle('sel', n.dataset.uid === id)); renderEditor(); }
-function renderEditor() {
-  const item = current();
-  $('#emptyState').classList.toggle('hidden', !!item); $('#editor').classList.toggle('on', !!item);
-  if (!item) return;
-  const m = item.meta || { title: '', description: '', keywords: [], category_id: 8, warnings: [], engine: '', model: '' };
-  const pv = $('#edPreview'); pv.style.backgroundImage = item.thumb ? `url("${item.thumb}")` : ''; pv.textContent = item.thumb ? '' : (extOf(item.filename) || 'TEKS').toUpperCase();
-  const [label, cls] = STATUS[item.status]; const st = $('#edStatus'); st.textContent = label; st.className = `badge ${cls}`;
-  setVal('#edFilename', item.filename); setVal('#edHint', item.hint); $('#edKind').value = item.kind;
-  setVal('#edTitle', m.title); setVal('#edDesc', m.description); $('#edCategory').value = String(m.category_id || 8);
-  setVal('#edReleases', item.releases || ''); setVal('#edPrompt', item.prompt || '');
-  const er = $('#edError'); er.textContent = item.error; er.className = item.status === 'error' ? 'notice show error' : 'notice';
-  $('#edWarns').replaceChildren(...(m.warnings || []).map(w => el('p', { text: '⚠ ' + w })));
-  $('#edEngine').textContent = item.meta ? `Dibuat oleh: ${m.engine === 'local' ? 'mesin lokal' : `${PROVIDERS[m.engine]?.label || m.engine} · ${m.model}`}` : 'Belum digenerate.';
-  const idx = items.indexOf(item); $('#edPos').textContent = `${idx + 1} dari ${items.length}`;
-  $('#prevBtn').disabled = idx <= 0; $('#nextBtn').disabled = idx >= items.length - 1;
-  $('#edRegen').disabled = running;
-  renderChips(); updateCounters();
-}
-function setVal(sel, v) { const n = $(sel); if (document.activeElement !== n) n.value = v ?? ''; }
-function ensureMeta(item) { if (!item.meta) item.meta = { title: '', description: '', keywords: [], category_id: 8, category: '', engine: 'manual', model: '', warnings: [] }; return item.meta; }
-function updateCounters() {
-  const item = current(); if (!item) return;
-  const m = item.meta || { title: '', description: '', keywords: [] }; const max = +opts.titleMax || 70;
-  const tc = $('#edTitleCount'), tl = [...(m.title || '')].length;
-  tc.textContent = `${tl} / ${max}`; tc.className = `count${tl > 200 ? ' bad' : tl > max ? ' warn' : ''}`;
-  $('#edDescCount').textContent = `${[...(m.description || '')].length} / 200`;
-  const kc = $('#edKwCount'), n = m.keywords.length; kc.textContent = `${n} / 49`; kc.className = `count${n > 49 ? ' bad' : n < 15 ? ' warn' : ''}`;
-}
-let dragFrom = null;
-function renderChips() {
-  const item = current(); const kws = item?.meta?.keywords || [];
-  const box = $('#chips');
-  const chips = kws.map((k, i) => {
-    const c = el('span', { class: `chip${i < 10 ? ' top' : ''}`, draggable: 'true', title: 'Drag untuk mengubah urutan' }, el('small', { text: i + 1 }), document.createTextNode(k),
-      el('button', { type: 'button', 'aria-label': `Hapus ${k}`, text: '×', onclick: () => { item.meta.keywords.splice(i, 1); changed(); renderChips(); } }));
-    c.addEventListener('dragstart', (e) => { dragFrom = i; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
-    c.addEventListener('dragend', () => c.classList.remove('dragging'));
-    c.addEventListener('dragover', (e) => { e.preventDefault(); c.classList.add('over'); });
-    c.addEventListener('dragleave', () => c.classList.remove('over'));
-    c.addEventListener('drop', (e) => { e.preventDefault(); c.classList.remove('over'); if (dragFrom === null || dragFrom === i) return; const [moved] = kws.splice(dragFrom, 1); kws.splice(i, 0, moved); dragFrom = null; changed(); renderChips(); });
-    return c;
-  });
-  const input = el('input', { type: 'text', placeholder: kws.length ? 'tambah keyword…' : 'ketik keyword lalu Enter (pisahkan dengan koma)', 'aria-label': 'Tambah keyword' });
-  input.addEventListener('keydown', (e) => {
-    if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); addKeywords(input.value); }
-    else if (e.key === 'Backspace' && !input.value && kws.length) { kws.pop(); changed(); renderChips(); }
-  });
-  input.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/[,;\n]/.test(t)) { e.preventDefault(); addKeywords(t); } });
-  box.replaceChildren(...chips, input);
-  if (box.dataset.focus === '1') { input.focus(); box.dataset.focus = ''; }
-  updateCounters();
-}
-function addKeywords(text) {
-  const item = current(); const m = ensureMeta(item);
-  const seen = new Set(m.keywords.map(k => k.toLowerCase()));
-  for (const k of text.split(/[,;\n]/).map(s => s.trim().toLowerCase()).filter(Boolean)) if (!seen.has(k)) { m.keywords.push(k); seen.add(k); }
-  $('#chips').dataset.focus = '1'; changed(); renderChips();
-}
-function changed() { const item = current(); if (item) { if (item.meta && item.status !== 'done') item.status = 'done'; renderQueueItem(item); } updateCounters(); persist(); }
-function itemText(i) { const m = i.meta || {}; return `Filename: ${i.filename}\nTitle: ${m.title || ''}\nDescription: ${m.description || ''}\nKeywords: ${(m.keywords || []).join(', ')}\nCategory: ${m.category_id || ''} ${categories.find(c => c.id === m.category_id)?.en || ''}`; }
-
-// ------------------------------------------------------------------ export
-async function exportCsv() {
-  const done = items.filter(i => i.meta && i.meta.title);
-  if (!done.length) return notify('Belum ada metadata untuk diekspor.', 'error');
-  const format = opts.exportFormat;
-  let filledPrompt = 0;
-  const payload = done.map(i => {
-    let prompt = i.prompt || '';
-    if (format === 'freepik' && opts.aiGenerated && !prompt) { prompt = i.meta.description || i.meta.title; filledPrompt++; }
-    return { filename: i.filename, title: i.meta.title, description: i.meta.description, keywords: i.meta.keywords, category_id: +i.meta.category_id || 8, releases: i.releases || '', prompt, ai_model: opts.aiGenerated ? (opts.aiModel || '') : '' };
-  });
-  try {
-    const res = await api('/api/export', { format, items: payload, vecteezy_license: opts.vecteezyLicense });
-    const blob = await res.blob();
-    const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'metadata.csv';
-    const url = URL.createObjectURL(blob); const a = el('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
-    const skipped = items.length - done.length;
-    notify(`${done.length} baris diekspor ke ${name}.${skipped ? ` ${skipped} aset belum punya metadata dan dilewati.` : ''}${filledPrompt ? ` ${filledPrompt} prompt kosong diisi dari deskripsi.` : ''}`);
-  } catch (e) { notify(e.message, 'error'); }
-}
-
-// ------------------------------------------------------------------ settings
-function renderEngine() {
-  $$('#engineSeg button').forEach(b => b.classList.toggle('on', b.dataset.engine === opts.engine));
-  const p = settings?.provider, ps = p && settings.providers[p];
-  if (opts.engine === 'local') {
-    $('#engineText').textContent = 'Mesin lokal · offline'; $('#engineDot').className = 'dot off';
-    $('#engineHint').textContent = 'Gratis & offline, tapi tidak melihat gambar: kualitas bergantung pada nama file / petunjuk.';
-  } else if (ps) {
-    $('#engineText').textContent = `AI · ${PROVIDERS[p].label} · ${ps.model}${ps.has_key ? '' : ' · key belum diisi'}`;
-    $('#engineDot').className = `dot${ps.has_key ? '' : ' off'}`;
-    $('#engineHint').textContent = ps.has_key ? `AI melihat pratinjau gambar lalu menulis judul, deskripsi & keyword. Paralel: ${settings.concurrency}.` : 'API key belum diisi — buka Pengaturan AI.';
-  }
-}
-function fillProviderFields() {
-  const p = $('input[name=provider]:checked')?.value || 'gemini'; const ps = settings.providers[p];
-  renderModelPicker(p, ps.model);
-  $('#setKey').value = '';
-  const ks = $('#keyState');
-  ks.textContent = ps.has_key ? `✓ Key aktif (${ps.key_hint})${ps.key_source === 'env' ? ' dari environment variable' : ''}` : '✗ Belum ada key';
-  ks.className = `keystate ${ps.has_key ? 'ok' : 'no'}`;
-  $('#clearKey').disabled = ps.key_source !== 'saved';
-  $('#keyLink').replaceChildren(document.createTextNode('Dapatkan key: '), el('a', { href: PROVIDERS[p].link, target: '_blank', rel: 'noreferrer', text: PROVIDERS[p].link.replace('https://', '') + ' ↗' }));
-}
-// Model picker: curated list (+ live list from the API for Gemini) + manual entry.
-const liveModels = {};
-const currentProvider = () => $('input[name=provider]:checked')?.value || 'gemini';
-const normModel = (m, p) => typeof m === 'string' ? { id: m, note: '', group: PROVIDERS[p].label } : m;
-const familyVersion = (id) => { const v = parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1]); return isNaN(v) ? null : v; };
-function renderModelPicker(p, chosen) {
-  const sel = $('#setModelPick'), curated = PROVIDERS[p].models.map(m => normModel(m, p));
-  const known = new Set(curated.map(m => m.id));
-  const groups = new Map();
-  const add = (g, m) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); };
-  curated.forEach(m => add(m.group, m));
-  (liveModels[p] || []).filter(m => !known.has(m.id)).forEach(m => add('Lainnya dari akun Anda (API)', { id: m.id, note: m.display_name }));
-  const options = [];
-  for (const [g, list] of groups) options.push(el('optgroup', { label: g }, ...list.map(m => el('option', { value: m.id, text: m.note ? `${m.id} — ${m.note}` : m.id }))));
-  options.push(el('optgroup', { label: 'Manual' }, el('option', { value: '__custom', text: 'Ketik ID model sendiri…' })));
-  sel.replaceChildren(...options);
-  const inList = [...sel.options].some(o => o.value === chosen);
-  sel.value = inList ? chosen : '__custom';
-  $('#setModel').value = chosen; $('#setModel').classList.toggle('hidden', inList);
-  $('#fetchModels').classList.toggle('hidden', p !== 'gemini');
-  updateModelHint();
-}
-function updateModelHint() {
-  const p = currentProvider(), id = $('#setModel').value.trim();
-  const m = PROVIDERS[p].models.map(x => normModel(x, p)).find(x => x.id === id);
-  let warn = '';
-  if (m && /Deprecated/.test(m.note)) warn = ' ⚠ Model ini deprecated: Google mengalihkan permintaan otomatis — sebaiknya pilih penggantinya.';
-  const v = p === 'gemini' ? familyVersion(id) : null;
-  if (v !== null && v < 3) warn = ' ⚠ Gemini 1.x/2.x sudah dihentikan Google; permintaan akan gagal.';
-  $('#modelHint').textContent = PROVIDERS[p].hint + warn;
-}
-function openSettings() {
-  if (!settings) return;
-  $(`input[name=provider][value=${settings.provider}]`).checked = true; $('#setConc').value = settings.concurrency;
-  fillProviderFields(); $('#setNotice').className = 'notice'; $('#settingsModal').classList.add('on'); $('#setModelPick').focus();
-}
-function closeSettings() { $('#settingsModal').classList.remove('on'); }
-async function saveSettings(extra = {}) {
-  const p = $('input[name=provider]:checked').value;
-  const body = { provider: p, concurrency: +$('#setConc').value || 3, [p]: { model: $('#setModel').value.trim(), api_key: $('#setKey').value.trim(), ...extra } };
-  settings = await api('/api/settings', body);
-  fillProviderFields(); renderEngine();
-}
-
-// ------------------------------------------------------------------ wiring
-function bindOption(id, key, evt = 'change', cast = v => v) {
-  const n = $('#' + id); n.type === 'checkbox' ? (n.checked = !!opts[key]) : (n.value = opts[key]);
-  n.addEventListener(evt, () => { opts[key] = n.type === 'checkbox' ? n.checked : cast(n.value); persist(); onOptsChanged(); });
-}
-function onOptsChanged() {
-  $('#aiGenBox').classList.toggle('hidden', !opts.aiGenerated);
-  $('#vecteezyLicense').classList.toggle('hidden', opts.exportFormat !== 'vecteezy');
-  updateCounters();
-}
-function renderAll() { renderQueue(); renderEditor(); renderEngine(); }
-
-function wire() {
-  [['language', 'language'], ['assetType', 'assetType'], ['style', 'style'], ['background', 'background'], ['aiGenerated', 'aiGenerated'], ['exportFormat', 'exportFormat'], ['vecteezyLicense', 'vecteezyLicense']].forEach(([id, k]) => bindOption(id, k));
-  bindOption('keywordTarget', 'keywordTarget', 'input', v => Math.min(49, Math.max(5, +v || 45)));
-  bindOption('titleMax', 'titleMax', 'input', v => Math.min(200, Math.max(30, +v || 70)));
-  bindOption('extraKeywords', 'extraKeywords', 'input'); bindOption('aiModel', 'aiModel', 'input');
-  onOptsChanged();
-
-  $$('.seg[role=tablist] button').forEach(b => b.addEventListener('click', () => {
-    $$('.seg[role=tablist] button').forEach(x => x.classList.toggle('on', x === b));
-    $('#modeFiles').classList.toggle('hidden', b.dataset.mode !== 'files'); $('#modeText').classList.toggle('hidden', b.dataset.mode !== 'text');
-  }));
-  $$('#engineSeg button').forEach(b => b.addEventListener('click', () => { opts.engine = b.dataset.engine; persist(); renderEngine(); }));
-
-  const drop = $('#drop'), input = $('#fileInput');
-  input.addEventListener('change', () => { addFiles(input.files); input.value = ''; });
-  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
-  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
-  // Dropping files anywhere on the page should not navigate away.
-  window.addEventListener('dragover', e => e.preventDefault()); window.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer?.files?.length && !drop.contains(e.target)) addFiles(e.dataTransfer.files); });
-  $('#addText').addEventListener('click', addTextLines);
-
-  $('#runBtn').addEventListener('click', () => run(items.filter(i => i.status === 'pending' || i.status === 'error')));
-  $('#stopBtn').addEventListener('click', () => { stopRequested = true; notify('Menghentikan setelah permintaan yang sedang berjalan…', 'info'); });
-  $('#regenAll').addEventListener('click', () => { if (items.length && confirm(`Generate ulang ${items.length} aset? Editan manual akan ditimpa.`)) run([...items]); });
-  $('#clearAll').addEventListener('click', () => { if (items.length && confirm('Hapus semua aset dan metadata dari antrean?')) { items = []; selected = null; renderAll(); persist(); } });
-
-  const edit = (id, fn) => $('#' + id).addEventListener('input', e => { const it = current(); if (it) { fn(it, e.target.value); changed(); } });
-  edit('edFilename', (it, v) => it.filename = v.trim());
-  edit('edHint', (it, v) => it.hint = v);
-  edit('edTitle', (it, v) => ensureMeta(it).title = v);
-  edit('edDesc', (it, v) => ensureMeta(it).description = v);
-  edit('edReleases', (it, v) => it.releases = v);
-  edit('edPrompt', (it, v) => it.prompt = v);
-  $('#edKind').addEventListener('change', e => { const it = current(); if (it) { it.kind = e.target.value; persist(); } });
-  $('#edCategory').addEventListener('change', e => { const it = current(); if (it) { ensureMeta(it).category_id = +e.target.value; changed(); } });
-  $('#edRegen').addEventListener('click', () => { const it = current(); if (it && !running) run([it]); });
-  $('#kwBulkToggle').addEventListener('click', () => {
-    const ta = $('#kwBulk'), chips = $('#chips'), it = current(); if (!it) return;
-    if (ta.classList.contains('hidden')) { ta.value = (it.meta?.keywords || []).join(', '); ta.classList.remove('hidden'); chips.classList.add('hidden'); $('#kwBulkToggle').textContent = 'Selesai'; ta.focus(); }
-    else { const m = ensureMeta(it); const seen = new Set(); m.keywords = ta.value.split(/[,;\n]/).map(s => s.trim().toLowerCase()).filter(k => k && !seen.has(k) && seen.add(k)); ta.classList.add('hidden'); chips.classList.remove('hidden'); $('#kwBulkToggle').textContent = 'Edit teks'; changed(); renderChips(); }
-  });
-  $$('[data-copy]').forEach(b => b.addEventListener('click', () => {
-    const it = current(); if (!it?.meta) return notify('Belum ada metadata.', 'error'); const m = it.meta;
-    ({ title: () => copyText(m.title, 'Title'), description: () => copyText(m.description, 'Deskripsi'), keywords: () => copyText(m.keywords.join(', '), 'Keywords'), all: () => copyText(itemText(it), 'Metadata') })[b.dataset.copy]();
-  }));
-  $('#prevBtn').addEventListener('click', () => { const i = items.indexOf(current()); if (i > 0) select(items[i - 1].uid); });
-  $('#nextBtn').addEventListener('click', () => { const i = items.indexOf(current()); if (i < items.length - 1) select(items[i + 1].uid); });
-  $('#removeBtn').addEventListener('click', () => { const i = items.indexOf(current()); if (i < 0) return; items.splice(i, 1); selected = items[Math.min(i, items.length - 1)]?.uid || null; renderAll(); persist(); });
-  $('#exportBtn').addEventListener('click', exportCsv);
-
-  $('#openSettings').addEventListener('click', openSettings); $('#closeSettings').addEventListener('click', closeSettings);
-  $('#settingsModal').addEventListener('click', e => { if (e.target.id === 'settingsModal') closeSettings(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
-  $$('input[name=provider]').forEach(r => r.addEventListener('change', fillProviderFields));
-  $('#setModelPick').addEventListener('change', e => {
-    const custom = e.target.value === '__custom'; $('#setModel').classList.toggle('hidden', !custom);
-    if (custom) { $('#setModel').value = ''; $('#setModel').focus(); } else $('#setModel').value = e.target.value;
-    updateModelHint();
-  });
-  $('#setModel').addEventListener('input', updateModelHint);
-  $('#fetchModels').addEventListener('click', async () => {
-    const b = $('#fetchModels'); b.disabled = true; b.textContent = 'Mengambil…';
-    try {
-      if ($('#setKey').value.trim()) await saveSettings(); // a freshly pasted key must be saved before listing
-      const r = await api('/api/models');
-      // "Mulai dari 3.5": hide older families; unknown naming schemes are kept so future models still show.
-      liveModels.gemini = r.models.filter(m => { const v = familyVersion(m.id); return v === null || v >= 3.5; });
-      renderModelPicker('gemini', $('#setModel').value.trim());
-      notify(`${liveModels.gemini.length} model Gemini (≥ 3.5) tersedia di akun Anda.`, 'success', '#setNotice');
-    } catch (e) { notify(e.message, 'error', '#setNotice'); }
-    finally { b.disabled = false; b.textContent = '↻ Ambil daftar terbaru dari API'; }
-  });
-  $('#saveSettings').addEventListener('click', async () => { try { await saveSettings(); notify('Pengaturan disimpan.', 'success', '#setNotice'); if (opts.engine !== 'ai') { opts.engine = 'ai'; persist(); renderEngine(); } } catch (e) { notify(e.message, 'error', '#setNotice'); } });
-  $('#clearKey').addEventListener('click', async () => { if (!confirm('Hapus API key tersimpan untuk penyedia ini?')) return; try { await saveSettings({ clear_key: true, api_key: '' }); notify('API key dihapus.', 'success', '#setNotice'); } catch (e) { notify(e.message, 'error', '#setNotice'); } });
-  $('#testBtn').addEventListener('click', async () => {
-    const b = $('#testBtn'); b.disabled = true; b.textContent = 'Menguji…';
-    try { await saveSettings(); const r = await api('/api/settings/test', {}); notify(`Berhasil ✓ ${PROVIDERS[r.provider].label} · ${r.model} menjawab: "${r.sample_title}"`, 'success', '#setNotice'); }
-    catch (e) { notify(e.message, 'error', '#setNotice'); }
-    finally { b.disabled = false; b.textContent = 'Tes koneksi'; }
-  });
-  window.addEventListener('beforeunload', () => { clearTimeout(saveTimer); const slim = items.map(({ image, ...r }) => ({ ...r, status: r.status === 'working' ? 'pending' : r.status })); try { localStorage.setItem(STORE_ITEMS, JSON.stringify(slim)); } catch {} });
-}
-
-async function init() {
-  restore();
-  if (items.length) selected = items[0].uid;
-  wire();
-  try {
-    const [cats, s] = await Promise.all([api('/api/categories'), api('/api/settings')]);
-    categories = cats.categories; settings = s;
-    $('#edCategory').replaceChildren(...categories.map(c => el('option', { value: String(c.id), text: `${c.id} · ${c.en}` })));
-    if (!s.providers[s.provider].has_key && opts.engine === 'ai' && !localStorage.getItem('sms.v2.seenSettings')) { localStorage.setItem('sms.v2.seenSettings', '1'); setTimeout(openSettings, 300); }
-  } catch (e) { notify('Tidak bisa terhubung ke server lokal. Pastikan aplikasi masih berjalan.', 'error'); }
-  renderAll();
-  if (items.some(i => i.hadImage && !i.image)) notify('Sesi sebelumnya dipulihkan. Pratinjau gambar tidak disimpan — seret ulang file bila ingin AI menganalisis ulang.', 'info');
-}
-init();
-</script>
+<script src="/app.js"></script>
 </body>
 </html>

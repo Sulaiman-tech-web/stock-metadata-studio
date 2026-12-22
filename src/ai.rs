@@ -2,7 +2,8 @@
 //! must return JSON {title, description, keywords[], category_id}. Output is always passed
 //! through `models::sanitize`, so a misbehaving model cannot break platform limits.
 
-use crate::models::{sanitize, Metadata, Options, ADOBE_CATEGORIES};
+use crate::models::{sanitize, Metadata, Options, Usage, ADOBE_CATEGORIES};
+use crate::providers::{self, Protocol, ProviderSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -20,7 +21,7 @@ impl AiError {
         let retryable = matches!(status, None | Some(408 | 429 | 500 | 502 | 503 | 504 | 529));
         Self { status, message: message.into(), retryable, retry_after: None }
     }
-    fn fatal(message: impl Into<String>) -> Self {
+    pub fn fatal(message: impl Into<String>) -> Self {
         Self { status: None, message: message.into(), retryable: false, retry_after: None }
     }
 }
@@ -34,6 +35,8 @@ pub struct ImageInput<'a> {
 
 pub struct AiJob<'a> {
     pub provider: &'a str,
+    /// Resolved endpoint (see `providers::resolve_base_url`).
+    pub base_url: &'a str,
     pub model: &'a str,
     pub api_key: &'a str,
     pub image: Option<ImageInput<'a>>,
@@ -200,17 +203,35 @@ fn api_error_message(body: &Value, fallback: &str) -> String {
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn send_error(e: &reqwest::Error, provider_label: &str) -> String {
+    if e.is_timeout() {
+        format!("{provider_label}: waktu habis menunggu respons.")
+    } else if e.is_connect() {
+        format!("{provider_label}: tidak dapat terhubung. Periksa koneksi internet / proxy.")
+    } else {
+        format!("{provider_label}: gagal mengirim permintaan ({e}).")
+    }
+}
+
+/// In the browser a failed fetch hides its cause: offline, DNS, or a provider that does not allow
+/// calls from web pages (CORS). The last one cannot be fixed from the page.
+#[cfg(target_arch = "wasm32")]
+fn send_error(e: &reqwest::Error, provider_label: &str) -> String {
+    format!(
+        "{provider_label}: tidak dapat terhubung dari browser ({e}). Periksa koneksi internet. Bila koneksi normal, penyedia ini mungkin menolak akses langsung dari website (CORS): pilih penyedia lain atau pakai aplikasi desktop."
+    )
+}
+
+async fn sleep(d: Duration) {
+    #[cfg(not(target_arch = "wasm32"))]
+    tokio::time::sleep(d).await;
+    #[cfg(target_arch = "wasm32")]
+    gloo_timers::future::sleep(d).await;
+}
+
 async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result<Value, AiError> {
-    let resp = req.send().await.map_err(|e| {
-        let msg = if e.is_timeout() {
-            format!("{provider_label}: waktu habis menunggu respons.")
-        } else if e.is_connect() {
-            format!("{provider_label}: tidak dapat terhubung. Periksa koneksi internet / proxy.")
-        } else {
-            format!("{provider_label}: gagal mengirim permintaan ({e}).")
-        };
-        AiError::new(None, msg)
-    })?;
+    let resp = req.send().await.map_err(|e| AiError::new(None, send_error(&e, provider_label)))?;
     let status = resp.status();
     let wait = retry_after(resp.headers());
     let body: Value = resp.json().await.unwrap_or(Value::Null);
@@ -230,18 +251,12 @@ async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result
     Ok(body)
 }
 
-/// Base URL per provider, overridable via env (testing, proxies, OpenAI-compatible servers
-/// such as OpenRouter / LM Studio / Ollama for `SMS_OPENAI_BASE_URL`).
-fn base_url(provider: &str) -> String {
-    let (var, default) = match provider {
-        "openai" => ("SMS_OPENAI_BASE_URL", "https://api.openai.com/v1"),
-        "anthropic" => ("SMS_ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
-        _ => ("SMS_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
-    };
-    std::env::var(var).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string()).trim_end_matches('/').to_string()
+/// Read a u64 at a JSON pointer, 0 if absent.
+fn tokens(v: &Value, ptr: &str) -> u64 {
+    v.pointer(ptr).and_then(Value::as_u64).unwrap_or(0)
 }
 
-async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
     let mut parts = Vec::new();
     if let Some(img) = &job.image {
         parts.push(json!({ "inline_data": { "mime_type": img.mime, "data": img.data_b64 } }));
@@ -254,10 +269,15 @@ async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
     });
     let url = format!(
         "{}/models/{}:generateContent",
-        base_url("gemini"),
+        job.base_url,
         job.model.trim()
     );
     let v = send_json(client.post(url).header("x-goog-api-key", job.api_key).json(&body), "Gemini").await?;
+    // Thinking tokens are billed as output.
+    let usage = Usage {
+        input_tokens: tokens(&v, "/usageMetadata/promptTokenCount"),
+        output_tokens: tokens(&v, "/usageMetadata/candidatesTokenCount") + tokens(&v, "/usageMetadata/thoughtsTokenCount"),
+    };
     if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
         return Err(AiError::fatal(format!("Gemini menolak konten ({reason}).")));
     }
@@ -270,7 +290,7 @@ async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) ->
         let reason = v.pointer("/candidates/0/finishReason").and_then(Value::as_str).unwrap_or("kosong");
         return Err(AiError::new(None, format!("Gemini tidak mengembalikan teks (finishReason: {reason}).")));
     }
-    Ok(text)
+    Ok((text, usage))
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -295,7 +315,7 @@ pub fn gemini_version(id: &str) -> f32 {
 }
 
 /// Live list from the user's Gemini account (GET /models, paginated), newest first.
-pub async fn list_gemini_models(client: &reqwest::Client, api_key: &str) -> Result<Vec<ModelInfo>, AiError> {
+pub async fn list_gemini_models(client: &reqwest::Client, base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>, AiError> {
     if api_key.is_empty() {
         return Err(AiError::fatal("Isi API key Gemini dulu untuk mengambil daftar model."));
     }
@@ -303,7 +323,7 @@ pub async fn list_gemini_models(client: &reqwest::Client, api_key: &str) -> Resu
     let mut page_token = String::new();
     for _ in 0..10 {
         let mut req = client
-            .get(format!("{}/models", base_url("gemini")))
+            .get(format!("{base_url}/models"))
             .header("x-goog-api-key", api_key)
             .query(&[("pageSize", "1000")]);
         if !page_token.is_empty() {
@@ -332,31 +352,121 @@ pub async fn list_gemini_models(client: &reqwest::Client, api_key: &str) -> Resu
     Ok(out)
 }
 
-async fn call_openai(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bool) -> Value {
     let mut content = vec![json!({ "type": "text", "text": prompt })];
     if let Some(img) = &job.image {
-        content.push(json!({
-            "type": "image_url",
-            "image_url": { "url": format!("data:{};base64,{}", img.mime, img.data_b64), "detail": "low" }
-        }));
+        let mut image_url = json!({ "url": format!("data:{};base64,{}", img.mime, img.data_b64) });
+        if spec.image_detail {
+            image_url["detail"] = json!("low");
+        }
+        content.push(json!({ "type": "image_url", "image_url": image_url }));
     }
-    let body = json!({
+    let mut body = json!({
         "model": job.model.trim(),
-        "messages": [{ "role": "user", "content": content }],
-        "response_format": { "type": "json_object" }
+        "messages": [{ "role": "user", "content": content }]
     });
-    let v = send_json(
-        client.post(format!("{}/chat/completions", base_url("openai"))).bearer_auth(job.api_key).json(&body),
-        "OpenAI",
-    )
-    .await?;
-    if let Some(refusal) = v.pointer("/choices/0/message/refusal").and_then(Value::as_str) {
-        return Err(AiError::fatal(format!("OpenAI menolak: {refusal}")));
+    if json_mode {
+        body["response_format"] = json!({ "type": "json_object" });
     }
-    v.pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| AiError::new(None, "OpenAI tidak mengembalikan teks."))
+    body
+}
+
+/// 400 caused by `response_format` (endpoint or model without JSON mode): worth one retry without it.
+fn rejects_json_mode(err: &AiError) -> bool {
+    let m = err.message.to_lowercase();
+    err.status == Some(400) && (m.contains("response_format") || m.contains("json_object") || m.contains("json mode") || m.contains("response format"))
+}
+
+/// Message content is a string, or (some OpenAI-compatible servers) an array of text parts.
+fn openai_text(v: &Value) -> Option<String> {
+    match v.pointer("/choices/0/message/content")? {
+        Value::String(t) if !t.trim().is_empty() => Some(t.clone()),
+        Value::Array(parts) => {
+            let t: String = parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect();
+            (!t.trim().is_empty()).then_some(t)
+        }
+        _ => None,
+    }
+}
+
+/// OpenAI Chat Completions — also Meta Muse, OpenRouter, xAI, Mistral, Groq, Ollama, custom.
+async fn call_openai_compat(client: &reqwest::Client, job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str) -> Result<(String, Usage), AiError> {
+    let url = format!("{}/chat/completions", job.base_url);
+    let request = |json_mode: bool| {
+        let mut req = client.post(&url).json(&openai_body(job, spec, prompt, json_mode));
+        if !job.api_key.is_empty() {
+            req = req.bearer_auth(job.api_key);
+        }
+        if spec.id == "openrouter" {
+            // Optional attribution headers documented by OpenRouter.
+            req = req.header("X-Title", "Stock Metadata Studio");
+        }
+        req
+    };
+    let v = match send_json(request(spec.json_mode), spec.label).await {
+        Err(e) if spec.json_mode && rejects_json_mode(&e) => send_json(request(false), spec.label).await?,
+        other => other?,
+    };
+    if let Some(refusal) = v.pointer("/choices/0/message/refusal").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        return Err(AiError::fatal(format!("{} menolak: {refusal}", spec.label)));
+    }
+    let usage = Usage { input_tokens: tokens(&v, "/usage/prompt_tokens"), output_tokens: tokens(&v, "/usage/completion_tokens") };
+    match openai_text(&v) {
+        Some(t) => Ok((t, usage)),
+        None => {
+            let reason = v.pointer("/choices/0/finish_reason").and_then(Value::as_str).unwrap_or("kosong");
+            Err(AiError::new(None, format!("{} tidak mengembalikan teks (finish_reason: {reason}).", spec.label)))
+        }
+    }
+}
+
+/// Non-chat model families hidden from OpenAI-style `/models` lists.
+fn is_chat_model_id(id: &str) -> bool {
+    const EXCLUDE: &[&str] = &["embed", "tts", "whisper", "transcribe", "dall-e", "moderation", "audio", "realtime", "rerank", "imagen", "speech", "guard", "search", "sora", "image-gen"];
+    let l = id.to_lowercase();
+    !l.is_empty() && !EXCLUDE.iter().any(|x| l.contains(x))
+}
+
+/// Live list from an OpenAI-compatible `GET {base}/models`. When the server reports input
+/// modalities (OpenRouter), only image-capable models are kept.
+pub async fn list_openai_models(client: &reqwest::Client, spec: &ProviderSpec, base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>, AiError> {
+    if spec.key_required && api_key.is_empty() && spec.id != "openrouter" {
+        return Err(AiError::fatal(format!("Isi API key {} dulu untuk mengambil daftar model.", spec.label)));
+    }
+    if base_url.is_empty() {
+        return Err(AiError::fatal("Isi alamat endpoint dulu."));
+    }
+    let mut req = client.get(format!("{base_url}/models"));
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+    let v = send_json(req, spec.label).await?;
+    let list = v.get("data").or_else(|| v.get("models")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut out: Vec<ModelInfo> = list
+        .iter()
+        .filter(|m| match m.pointer("/architecture/input_modalities").and_then(Value::as_array) {
+            Some(mods) => mods.iter().any(|x| x.as_str() == Some("image")),
+            None => true,
+        })
+        .filter_map(|m| {
+            let id = m.get("id").or_else(|| m.get("name")).and_then(Value::as_str)?.trim().to_string();
+            let display_name = m.get("name").and_then(Value::as_str).filter(|n| *n != id).unwrap_or("").to_string();
+            is_chat_model_id(&id).then_some(ModelInfo { id, display_name })
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    Ok(out)
+}
+
+/// Live model list for any provider; Anthropic has a curated list only.
+pub async fn list_models(client: &reqwest::Client, provider: &str, base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>, AiError> {
+    let spec = providers::spec(provider);
+    match spec.protocol {
+        Protocol::Gemini => list_gemini_models(client, base_url, api_key).await,
+        Protocol::OpenAi => list_openai_models(client, spec, base_url, api_key).await,
+        Protocol::Anthropic => Err(AiError::fatal("Daftar model Claude sudah tercantum di aplikasi.")),
+    }
 }
 
 /// Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
@@ -364,7 +474,7 @@ fn anthropic_supports_fallbacks(model: &str) -> bool {
     ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"].contains(&model)
 }
 
-async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
+async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
     let model = job.model.trim();
     let mut content = Vec::new();
     if let Some(img) = &job.image {
@@ -382,14 +492,22 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
         "messages": [{ "role": "user", "content": content }]
     });
     let mut req = client
-        .post(format!("{}/messages", base_url("anthropic")))
+        .post(format!("{}/messages", job.base_url))
         .header("x-api-key", job.api_key)
         .header("anthropic-version", "2026-10-21");
+    // Anthropic only answers browser requests that opt in (the key is the user's own).
+    if cfg!(target_arch = "wasm32") {
+        req = req.header("anthropic-dangerous-direct-browser-access", "true");
+    }
     if anthropic_supports_fallbacks(model) {
         body["fallbacks"] = json!("default");
         req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
     }
     let v = send_json(req.json(&body), "Claude").await?;
+    let usage = Usage {
+        input_tokens: tokens(&v, "/usage/input_tokens") + tokens(&v, "/usage/cache_read_input_tokens") + tokens(&v, "/usage/cache_creation_input_tokens"),
+        output_tokens: tokens(&v, "/usage/output_tokens"),
+    };
     match v.get("stop_reason").and_then(Value::as_str) {
         Some("refusal") => {
             let why = v.pointer("/stop_details/explanation").and_then(Value::as_str).unwrap_or("");
@@ -412,31 +530,41 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
     if text.is_empty() {
         return Err(AiError::new(None, "Claude tidak mengembalikan teks."));
     }
-    Ok(text)
+    Ok((text, usage))
 }
 
-async fn call_once(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<String, AiError> {
-    match job.provider {
-        "openai" => call_openai(client, job, prompt).await,
-        "anthropic" => call_anthropic(client, job, prompt).await,
-        _ => call_gemini(client, job, prompt).await,
+async fn call_once(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
+    let spec = providers::spec(job.provider);
+    match spec.protocol {
+        Protocol::OpenAi => call_openai_compat(client, job, spec, prompt).await,
+        Protocol::Anthropic => call_anthropic(client, job, prompt).await,
+        Protocol::Gemini => call_gemini(client, job, prompt).await,
     }
 }
 
 /// Call the provider with up to 3 attempts (exponential backoff, honours Retry-After).
 pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metadata, AiError> {
-    if job.api_key.is_empty() {
-        return Err(AiError::fatal("API key belum diisi. Buka Pengaturan AI atau pilih mesin Lokal."));
+    let spec = providers::spec(job.provider);
+    if spec.key_required && job.api_key.is_empty() {
+        return Err(AiError::fatal(format!("API key {} belum diisi. Buka Pengaturan AI atau pilih mesin Lokal.", spec.label)));
     }
-    if job.model.trim().is_empty() || job.model.contains(['/', '?', '#', ' ']) {
-        return Err(AiError::fatal("Nama model tidak valid."));
+    if job.base_url.is_empty() {
+        return Err(AiError::fatal(format!("Alamat endpoint {} belum diisi di Pengaturan AI.", spec.label)));
+    }
+    if !providers::valid_model(spec, job.model) {
+        return Err(AiError::fatal(format!("Nama model {} tidak valid.", spec.label)));
     }
     let prompt = build_prompt(job);
     let mut attempt = 0u32;
+    // Every attempt that reached the model is billed, including ones whose JSON was unusable.
+    let mut spent = Usage::default();
     loop {
         attempt += 1;
         let result = match call_once(client, job, &prompt).await {
-            Ok(text) => parse_draft(&text),
+            Ok((text, usage)) => {
+                spent.add(usage);
+                parse_draft(&text)
+            }
             Err(e) => Err(e),
         };
         match result {
@@ -449,14 +577,95 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
                         "AI used text only (no image). Check accuracy.".to_string()
                     });
                 }
-                return Ok(sanitize(&title, &description, keywords, category, job.options, job.provider, job.model, warnings));
+                let mut meta = sanitize(&title, &description, keywords, category, job.options, job.provider, job.model, warnings);
+                meta.usage = spent;
+                return Ok(meta);
             }
             Err(err) if err.retryable && attempt < 3 => {
                 let backoff = err.retry_after.unwrap_or(Duration::from_millis(1500 * 2u64.pow(attempt - 1)));
-                tokio::time::sleep(backoff).await;
+                sleep(backoff).await;
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+/// Errors after which another provider may succeed: rate limits, outages, network problems,
+/// and account problems (bad key, no access to the model, unknown model).
+pub fn should_fall_back(e: &AiError) -> bool {
+    e.retryable || matches!(e.status, Some(401..=404))
+}
+
+/// Try the primary provider, then each fallback. The first error is reported if all fail,
+/// because it describes the provider the user chose.
+pub async fn generate_with_fallback(
+    http: &reqwest::Client,
+    chain: &[crate::config::Resolved],
+    image: Option<ImageInput<'_>>,
+    hint: &str,
+    filename: &str,
+    options: &Options,
+) -> Result<Metadata, AiError> {
+    let mut first_err: Option<(String, AiError)> = None;
+    for (i, r) in chain.iter().enumerate() {
+        let job = AiJob {
+            provider: &r.provider,
+            base_url: &r.base_url,
+            model: &r.model,
+            api_key: &r.api_key,
+            image: image.as_ref().map(|img| ImageInput { mime: img.mime, data_b64: img.data_b64 }),
+            hint,
+            filename,
+            options,
+        };
+        match generate(http, &job).await {
+            Ok(mut meta) => {
+                if let Some((failed, e)) = &first_err {
+                    let label = providers::spec(&r.provider).label;
+                    let why: String = e.message.chars().take(160).collect();
+                    meta.warnings.insert(
+                        0,
+                        if options.is_id() {
+                            format!("Dibuat oleh cadangan {label} karena {failed} gagal: {why}")
+                        } else {
+                            format!("Made by fallback {label} because {failed} failed: {why}")
+                        },
+                    );
+                }
+                return Ok(meta);
+            }
+            Err(e) => {
+                let more = i + 1 < chain.len() && should_fall_back(&e);
+                if first_err.is_none() {
+                    first_err = Some((providers::spec(&r.provider).label.to_string(), e));
+                } else if let Some((_, first)) = first_err.as_mut() {
+                    let label = providers::spec(&r.provider).label;
+                    first.message.push_str(&format!(" · Cadangan {label} juga gagal: {}", e.message.chars().take(160).collect::<String>()));
+                }
+                if !more {
+                    break;
+                }
+            }
+        }
+    }
+    Err(first_err.map(|(_, e)| e).unwrap_or_else(|| AiError::fatal("Tidak ada penyedia AI yang dikonfigurasi.")))
+}
+
+/// Cheap connectivity check for the settings dialog: text-only request, no image.
+pub async fn test_connection(http: &reqwest::Client, r: &crate::config::Resolved) -> Result<Metadata, AiError> {
+    let options = Options { language: "en".into(), asset_type: "photo".into(), keyword_target: 10, ..Default::default() };
+    let job = AiJob { provider: &r.provider, base_url: &r.base_url, model: &r.model, api_key: &r.api_key, image: None, hint: "a red apple on a wooden table", filename: "", options: &options };
+    generate(http, &job).await
+}
+
+/// HTTP status the local server answers with for an AI error.
+pub fn http_status(e: &AiError) -> u16 {
+    match e.status {
+        Some(401 | 403) => 401,
+        Some(429) => 429,
+        Some(400 | 404) => 400,
+        None if !e.retryable => 400,
+        _ => 502,
     }
 }
 
@@ -489,6 +698,32 @@ mod tests {
     }
 
     #[test]
+    fn openai_compat_body_and_text() {
+        let o = Options::default();
+        let img = ImageInput { mime: "image/jpeg", data_b64: "QUJD" };
+        let job = AiJob { provider: "meta", base_url: "https://api.meta.ai/v1", model: " muse-spark-1.1 ", api_key: "k", image: Some(img), hint: "", filename: "", options: &o };
+        let b = openai_body(&job, providers::spec("meta"), "p", true);
+        assert_eq!(b["model"], "muse-spark-1.1");
+        assert_eq!(b["response_format"]["type"], "json_object");
+        assert_eq!(b["messages"][0]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,QUJD");
+        assert!(b["messages"][0]["content"][1]["image_url"].get("detail").is_none());
+        let b = openai_body(&job, providers::spec("openai"), "p", false);
+        assert_eq!(b["messages"][0]["content"][1]["image_url"]["detail"], "low");
+        assert!(b.get("response_format").is_none());
+
+        assert_eq!(openai_text(&json!({"choices":[{"message":{"content":"{}"}}]})).as_deref(), Some("{}"));
+        assert_eq!(openai_text(&json!({"choices":[{"message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}]})).as_deref(), Some("ab"));
+        assert_eq!(openai_text(&json!({"choices":[{"message":{"content":null}}]})), None);
+
+        let e = AiError::new(Some(400), "Meta Muse 400: response_format is not supported");
+        assert!(rejects_json_mode(&e));
+        assert!(!rejects_json_mode(&AiError::new(Some(401), "response_format")));
+        assert!(is_chat_model_id("muse-spark-1.1"));
+        assert!(!is_chat_model_id("text-embedding-3-small"));
+        assert!(!is_chat_model_id("whisper-large-v3"));
+    }
+
+    #[test]
     fn rejects_non_json() {
         assert!(parse_draft("sorry, I can't").is_err());
     }
@@ -496,7 +731,7 @@ mod tests {
     #[test]
     fn prompt_mentions_limits_and_language() {
         let o = Options { language: "id".into(), keyword_target: 30, title_max: 80, ..Default::default() };
-        let job = AiJob { provider: "gemini", model: "m", api_key: "k", image: None, hint: "Pantai Kuta, Bali", filename: "x.jpg", options: &o };
+        let job = AiJob { provider: "gemini", base_url: "", model: "m", api_key: "k", image: None, hint: "Pantai Kuta, Bali", filename: "x.jpg", options: &o };
         let p = build_prompt(&job);
         assert!(p.contains("exactly 30 unique keywords"));
         assert!(p.contains("80 characters"));

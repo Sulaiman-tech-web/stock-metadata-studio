@@ -4,3 +4,4 @@
 stock_metadata_studio.config.json
 *.config.json.tmp
 /dist/
+/sms-data/
