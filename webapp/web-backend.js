@@ -418,6 +418,11 @@ function adaptUi(health) {
     const hint = document.querySelector('#modeFolder .hint');
     if (hint) hint.textContent = 'Mode Folder (baca & tulis langsung ke file di komputer) butuh Chrome atau Edge versi desktop. Di browser ini, seret file lewat tab File: hasil "✎ Tulis ke file" diunduh sebagai ZIP.';
   }
+  // index.html is shared with the desktop app, where keys and results live in local files.
+  const keyInfo = document.querySelector('#setTitle + .panel-sub');
+  if (keyInfo) keyInfo.textContent = 'API key disimpan hanya di browser ini dan dikirim langsung ke penyedia AI yang Anda pilih. Jangan simpan key di komputer umum.';
+  const emptyInfo = document.querySelector('#emptyState > p');
+  if (emptyInfo) emptyInfo.lastChild.textContent = '. Semua hasil tersimpan otomatis di browser ini.';
   const foot = document.querySelector('.footer > div');
   if (foot) {
     foot.replaceChildren(
