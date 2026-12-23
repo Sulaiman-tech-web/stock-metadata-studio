@@ -15,7 +15,7 @@
 #include <string.h>
 
 #define IO_BUF (256 * 1024)
-#define FLAT_SCORE 8.0 // luma deviation below this: black leader, fade-in, empty background
+#define BLANK_DETAIL 0.15 // below this: black leader, fade-in, empty background (same as web/app.js)
 
 EM_JS(int, js_read_at, (uint8_t *ptr, int size, double pos), { return Module.readAt(ptr, size, pos); });
 
@@ -73,15 +73,20 @@ static void flatten(uint8_t *px, int n) {
   }
 }
 
-static double contrast(const uint8_t *px, int n) {
-  double sum = 0, sq = 0;
-  for (int i = 0; i < n; i++) {
-    double y = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
-    sum += y;
-    sq += y * y;
-  }
-  double mean = sum / n;
-  return sqrt(fmax(0, sq / n - mean * mean));
+static double luma(const uint8_t *p) { return 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]; }
+
+// How much there is to see: mean edge strength on a ~160 px grid. Animations often open on an empty
+// background and build up, so the most detailed frame is the most complete one.
+static double detail(const uint8_t *px, int w, int h) {
+  int step = FFMAX(1, FFMAX(w, h) / 160), n = 0;
+  double sum = 0;
+  for (int y = step; y < h; y += step)
+    for (int x = step; x < w; x += step, n++) {
+      double v = luma(px + (y * w + x) * 4);
+      sum += fmax(0, fabs(v - luma(px + (y * w + x - step) * 4)) - 12);
+      sum += fmax(0, fabs(v - luma(px + ((y - step) * w + x) * 4)) - 12);
+    }
+  return n ? sum / n : 0;
 }
 
 // Scale to RGBA (long side <= max_px, square pixels) and keep the frame if it beats the best one.
@@ -109,7 +114,7 @@ static int consider(const AVFrame *f, AVRational sar, int max_px, double time) {
   sws_freeContext(sws);
   if (rows <= 0) return AVERROR(EINVAL);
   flatten(work, out_w * out_h);
-  double score = contrast(work, out_w * out_h);
+  double score = detail(work, out_w, out_h);
   if (score > best_score) {
     uint8_t *t = best;
     best = work;
@@ -155,7 +160,8 @@ static void play_forward(AVFormatContext *fmt, AVCodecContext *dec, AVStream *st
   dec->skip_loop_filter = AVDISCARD_ALL;
   dec->skip_frame = AVDISCARD_NONREF;
   int done = 0;
-  while (!done && emscripten_get_now() < stop) {
+  // Nothing but background so far: worth waiting longer for the artwork to appear.
+  while (!done && emscripten_get_now() < (best_score < BLANK_DETAIL ? stop + 2 * budget_ms : stop)) {
     int err = av_read_frame(fmt, pkt);
     if (err >= 0 && pkt->stream_index != st->index) {
       av_packet_unref(pkt);
@@ -226,17 +232,17 @@ EMSCRIPTEN_KEEPALIVE int extract(double size, int max_px, double budget_ms) {
   if ((err = avcodec_open2(dec, codec, NULL)) < 0) { fail("Decoder gagal dibuka", err); goto end; }
 
   double dur = fmt->duration > 0 ? fmt->duration / (double)AV_TIME_BASE : 0;
-  double at[3] = {fmin(1.5, dur * 0.3), dur * 0.5, dur * 0.75};
+  double at[5] = {fmin(1.5, dur * 0.3), dur * 0.5, dur * 0.7, dur * 0.85, dur * 0.95};
   double begun = emscripten_get_now();
   int last_err = 0, seen = 0;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 5; i++) {
     if (i && (dur <= 0 || emscripten_get_now() - begun > budget_ms)) break;
     err = keyframe_at(fmt, dec, st, pkt, frm, at[i], max_px);
     if (err < 0) last_err = err; else seen++;
   }
   // Long-GOP clips often have a single keyframe at 0 s: a fade-in or a still empty scene.
-  if (!seen || best_score < FLAT_SCORE || (best_time < 0.5 && dur > 1))
-    play_forward(fmt, dec, st, pkt, frm, fmin(dur > 0 ? dur * 0.6 : 4, 4), budget_ms, max_px);
+  if (!seen || best_score < BLANK_DETAIL || (best_time < 0.5 && dur > 1))
+    play_forward(fmt, dec, st, pkt, frm, dur > 0 ? dur * 0.95 : 1e9, budget_ms, max_px);
 
   if (best_score < 0) { fail("Frame video tidak bisa dibaca", last_err); goto end; }
   ret = 0;

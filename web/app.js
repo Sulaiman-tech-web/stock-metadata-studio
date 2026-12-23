@@ -149,35 +149,69 @@ function loadSvg(blob) {
     img.src = url;
   });
 }
-function loadVideoFrame(src, isUrl = false) {
-  return new Promise((resolve, reject) => {
-    const url = isUrl ? src : URL.createObjectURL(src); const v = el('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
-    // Detach the file first: a player still reading a revoked URL logs errors and keeps its buffers.
-    const cleanup = () => {
-      v.onloadedmetadata = v.onseeked = v.onerror = null; v.removeAttribute('src'); v.load();
-      if (!isUrl) URL.revokeObjectURL(url);
-    };
-    const fail = (m) => { clearTimeout(t); cleanup(); reject(new Error(m)); };
-    const t = setTimeout(() => fail('Video timeout'), 30000);
-    v.onloadedmetadata = () => { v.currentTime = Math.min(1.5, (v.duration || 2) * 0.3); };
-    v.onseeked = () => {
-      clearTimeout(t);
-      // Audio plays but the picture codec is unknown: some browsers report success with a 0x0 frame.
-      if (!v.videoWidth) return fail('Codec video tidak didukung browser');
-      resolve({ src: v, w: v.videoWidth, h: v.videoHeight, done: cleanup });
-    };
-    v.onerror = () => { clearTimeout(t); fail('Codec video tidak didukung browser'); };
-    v.src = url;
+const BLANK_DETAIL = 0.15;
+/** How much there is to see: mean edge strength on a small copy. ~0 for a plain or softly graded background. */
+function detailOf(source, w, h) {
+  const k = Math.min(1, 160 / Math.max(w, h)), cw = Math.max(2, Math.round(w * k)), ch = Math.max(2, Math.round(h * k));
+  const c = el('canvas'); c.width = cw; c.height = ch;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch); g.drawImage(source, 0, 0, cw, ch);
+  const d = g.getImageData(0, 0, cw, ch).data, y = new Float32Array(cw * ch);
+  for (let i = 0; i < y.length; i++) y[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  let sum = 0;
+  for (let r = 1; r < ch; r++) for (let x = 1; x < cw; x++) {
+    const i = r * cw + x;
+    sum += Math.max(0, Math.abs(y[i] - y[i - 1]) - 12) + Math.max(0, Math.abs(y[i] - y[i - cw]) - 12);
+  }
+  return sum / y.length;
+}
+/** The most detailed of several moments: animations often open on an empty background and build up. */
+async function loadVideoFrame(src, isUrl = false) {
+  const url = isUrl ? src : URL.createObjectURL(src); const v = el('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
+  const wait = (event, ms, start) => new Promise((resolve, reject) => {
+    const end = (fn, arg) => { clearTimeout(t); v.removeEventListener(event, ok); v.removeEventListener('error', bad); fn(arg); };
+    const ok = () => end(resolve), bad = () => end(reject, new Error('Codec video tidak didukung browser'));
+    const t = setTimeout(() => end(reject, new Error('Video timeout')), ms);
+    v.addEventListener(event, ok); v.addEventListener('error', bad); start();
   });
+  const seek = (t, ms) => wait('seeked', ms, () => { v.currentTime = t; });
+  try {
+    await wait('loadedmetadata', 30000, () => { v.src = url; });
+    // Recorded WebM has no duration until the end has been visited.
+    if (!Number.isFinite(v.duration)) await seek(1e7, 15000).catch(() => {});
+    const dur = Number.isFinite(v.duration) ? v.duration : v.currentTime || 2;
+    const best = el('canvas'); let detail = -1; const stop = performance.now() + 20000;
+    for (const t of [Math.min(1.5, dur * 0.3), dur * 0.25, dur * 0.5, dur * 0.7, dur * 0.85, dur * 0.95]) {
+      const left = stop - performance.now();
+      if (detail >= 0 && left <= 0) break;
+      try { await seek(t, detail < 0 ? 30000 : left); } catch (e) { if (detail < 0) throw e; break; }
+      // Audio plays but the picture codec is unknown: some browsers report success with a 0x0 frame.
+      if (!v.videoWidth) throw new Error('Codec video tidak didukung browser');
+      const score = detailOf(v, v.videoWidth, v.videoHeight);
+      if (score <= detail) continue;
+      const k = Math.min(1, PREVIEW_PX / Math.max(v.videoWidth, v.videoHeight));
+      best.width = Math.max(1, Math.round(v.videoWidth * k)); best.height = Math.max(1, Math.round(v.videoHeight * k));
+      best.getContext('2d').drawImage(v, 0, 0, best.width, best.height); detail = score;
+    }
+    return { src: best, w: best.width, h: best.height, detail, done: () => {} };
+  } finally {
+    // Detach the file first: a player still reading a revoked URL logs errors and keeps its buffers.
+    v.removeAttribute('src'); v.load();
+    if (!isUrl) URL.revokeObjectURL(url);
+  }
 }
 /** The browser's own player first (hardware, instant); on the web, the bundled decoder for the rest. */
 async function videoMedia(blob, rawUrl) {
-  try { return await loadVideoFrame(rawUrl || blob, !!rawUrl); }
-  catch (e) {
-    if (!WEB || !blob) throw e;
-    const c = await WEB.videoFrame(blob, PREVIEW_PX);
-    return { src: c, w: c.width, h: c.height, done: () => {} };
+  let native = null, error = null;
+  try { native = await loadVideoFrame(rawUrl || blob, !!rawUrl); if (native.detail >= BLANK_DETAIL) return native; }
+  catch (e) { error = e; }
+  if (WEB && blob) {
+    try {
+      const c = await WEB.videoFrame(blob, PREVIEW_PX), detail = detailOf(c, c.width, c.height);
+      if (!native || detail > native.detail) return { src: c, w: c.width, h: c.height, detail, done: () => {} };
+    } catch (e) { error = e; }
   }
+  if (native) return native;
+  throw error;
 }
 async function makePreviewBlob(blob, ext, rawUrl) {
   let media;
@@ -186,6 +220,16 @@ async function makePreviewBlob(blob, ext, rawUrl) {
   else { const bmp = await createImageBitmap(blob); media = { src: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close() }; }
   try { return { blob: await drawToBlob(media.src, media.w, media.h, PREVIEW_PX, 0.88), width: media.w, height: media.h }; }
   finally { media.done(); }
+}
+/** A video whose saved preview is an empty background (taken by an older version): worth taking again. */
+function hasBlankVideoPreview(item) {
+  const src = item.hasPreview && VIDEO_EXT.includes(extOf(item.filename)) ? thumbUrl(item) : null;
+  if (!src) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(detailOf(img, img.naturalWidth, img.naturalHeight) < BLANK_DETAIL); img.onerror = () => resolve(false);
+    img.src = src;
+  });
 }
 async function uploadPreview(item, blob) {
   const res = await fetch(`/api/assets/${item.uid}/preview`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
@@ -230,15 +274,15 @@ async function addFiles(fileList) {
     const main = [...group].sort((a, b) => rank(a) - rank(b))[0];
     const previewFile = [...group].sort((a, b) => previewRank(a) - previewRank(b))[0];
     const canPreview = previewRank(previewFile) < 9;
+    const queued = items.find(i => i.filename === main.name && i.source !== 'folder');
+    if (queued?.hasPreview && !await hasBlankVideoPreview(queued)) continue; // already in queue
     // A preview dropped later for an existing EPS item is attached to it (also replacing a low-res embedded thumbnail).
     const existing = items.find(i => stemOf(i.filename) === stem && (!i.hasPreview || i.previewFrom === 'embedded') && [...VECTOR_EXT, ...VIDEO_EXT].includes(extOf(i.filename)) && IMAGE_EXT.includes(extOf(main.name)));
     let prev = null, browserError = '';
     if (canPreview) { try { prev = await makePreviewBlob(previewFile, extOf(previewFile.name)); } catch (e) { browserError = e.message; console.warn(e); } }
     if (existing && prev) { try { await uploadPreview(existing, prev.blob); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
     if (existing && canPreview && IMAGE_EXT.includes(extOf(previewFile.name))) { try { await uploadSource(existing, previewFile); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
-    const queued = items.find(i => i.filename === main.name && i.source !== 'folder');
-    if (queued?.hasPreview) continue; // already in queue
-    // In the queue without a preview: dropping the file again retries it, keeping its metadata.
+    // In the queue without a (useful) preview: dropping the file again retries it, keeping its metadata.
     const item = queued || newItem({ filename: main.name, files: group.map(f => f.name), kind: kindFromExt(extOf(main.name)) });
     if (prev) item.orientation = prev.width > prev.height * 1.05 ? 'landscape' : prev.height > prev.width * 1.05 ? 'portrait' : 'square';
     if (WEB) WEB.keepFile(item.uid, main); // web: the original, for "Tulis ke file" (download as ZIP)
@@ -289,7 +333,11 @@ async function scanFolder() {
     let added = 0, updated = 0, fromFile = 0;
     for (const a of r.assets) {
       const existing = byUid.get(a.uid);
-      if (existing) { Object.assign(existing, { path: a.path, files: a.files, filename: existing.filename || a.filename }); updated++; continue; }
+      if (existing) {
+        Object.assign(existing, { path: a.path, files: a.files, filename: existing.filename || a.filename }); updated++;
+        if (a.browser_preview && await hasBlankVideoPreview(existing)) { existing.hasPreview = false; existing.needsBrowserPreview = true; }
+        continue;
+      }
       const item = newItem({ uid: a.uid, filename: a.filename, path: a.path, files: a.files, kind: a.kind, source: 'folder', hasPreview: a.server_preview, needsBrowserPreview: a.browser_preview });
       const em = a.embedded;
       if (em && em.title && em.keywords?.length) {
