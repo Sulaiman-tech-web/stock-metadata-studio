@@ -26,6 +26,11 @@ assert.equal(r.failed, 0, r.error);
 assert.deepEqual([r.codec, r.width, r.height, r.rotation], ['hevc', 320, 180, 0]);
 assert.ok(r.px(5, 90)[0] > 200, `kolom merah terlalu gelap: ${r.px(5, 90)}`);
 
+// Animation on an empty white background: the artwork (nested boxes) is complete only near the end.
+r = await extract(file('hevc-late.mov'));
+assert.equal(r.failed, 0, r.error);
+assert.ok(r.px(90, 90)[2] > 200 && r.px(90, 90)[0] < 60, `gambar belum lengkap: ${r.px(90, 90)}`);
+
 // Phone clip stored sideways.
 r = await extract(file('hevc-rotated.mov'));
 assert.equal(r.failed, 0, r.error);
