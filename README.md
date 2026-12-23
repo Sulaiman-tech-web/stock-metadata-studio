@@ -48,7 +48,8 @@ Aplikasi yang sama juga berjalan sebagai **website statis**. UI-nya sama, dan lo
 
 - **API key, antrean, metadata dan pratinjau disimpan di browser pengguna** (IndexedDB). Permintaan AI dikirim langsung dari browser ke penyedia pilihan pengguna dengan key miliknya sendiri. Tombol *Hapus semua data di browser ini* ada di footer.
 - **Mode Folder** (pindai folder, tulis IPTC/XMP langsung ke file) memakai File System Access API: **Chrome/Edge desktop**. Di Firefox/Safari, seret file lewat tab File. *✎ Tulis ke file* lalu mengunduh salinan JPG/PNG bermetadata sebagai ZIP.
-- **Tidak ada Ghostscript/FFmpeg di browser.** EPS/AI memakai thumbnail tersemat (atau JPG bernama sama). Video dibaca oleh browser; codec yang tidak didukung (sering HEVC/ProRes) hanya dibaca dari nama file. Untuk keduanya, aplikasi desktop lebih lengkap.
+- **Video HEVC/H.265, ProRes, DNxHD, CineForm, Animation dll. dibaca langsung di browser.** Pemutar bawaan browser dicoba dulu. Bila codec-nya tidak didukung, decoder FFmpeg kecil (WebAssembly, ±1,2 MB terkompresi, `webapp/video`) diunduh sekali dan mengambil satu frame. File tidak diunggah dan tidak dimuat utuh ke RAM.
+- **Tidak ada Ghostscript di browser.** EPS/AI memakai thumbnail tersemat (atau JPG bernama sama); aplikasi desktop bisa merender penuh.
 - **CORS:** Gemini (diuji), OpenAI, Claude (header `anthropic-dangerous-direct-browser-access`) dan OpenRouter menerima panggilan langsung dari browser. Penyedia yang menolak akan menampilkan pesan "menolak akses langsung dari website (CORS)": pilih penyedia lain atau pakai aplikasi desktop. Ollama lokal perlu `OLLAMA_ORIGINS=<alamat situs>`.
 
 Build dan coba lokal:
@@ -156,6 +157,8 @@ cargo test --workspace           # 73 unit test: FFmpeg (HEVC), Ghostscript, thu
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)
+node webapp/video/test.mjs       # test decoder video versi web
+webapp/video/build.sh            # build ulang decoder video (butuh Emscripten 4.0.10; hanya bila decoder.c berubah)
 scripts/build-web.sh             # versi web statis ke dist/web (butuh target wasm32 & wasm-bindgen-cli)
 ```
 
@@ -183,6 +186,7 @@ src/config.rs        Pengaturan per penyedia + rantai cadangan (atomic write, mi
 web/                 UI (index.html, app.js, style.css — vanilla JS, di-embed ke binary; juga dipakai versi web)
 webapp/wasm/         Binding WebAssembly crate inti (wasm-bindgen)
 webapp/web-backend.js  Versi web: menjawab /api/* di dalam browser (IndexedDB, File System Access, ZIP)
+webapp/video/          Decoder frame video untuk web: decoder.c (di atas FFmpeg 7.1.1, LGPL 2.1+), worker.js, build.sh; hasil build di pkg/ ikut di-commit
 webapp/make_index.py   index.html versi web dari web/index.html (CSP, path relatif)
 assets/              Ikon & resource Windows (versi, ikon EXE)
 installer/           Skrip installer NSIS

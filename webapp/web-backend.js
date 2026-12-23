@@ -239,6 +239,54 @@ async function rawFile(uid) {
   return (await fileAt(e.preview || e.path)).getFile();
 }
 
+// ------------------------------------------------------------------ video frames
+// Codecs this browser cannot play (HEVC/H.265, ProRes, DNxHD...): a small FFmpeg build in a worker
+// (webapp/video), downloaded the first time it is needed.
+const VIDEO_TIMEOUT = 90000;
+let videoWorker = null, videoIdle = 0, videoSeq = 0, videoQueue = Promise.resolve();
+
+function stopVideoWorker() { videoWorker?.terminate(); videoWorker = null; }
+
+function decodeVideo(file, maxPx) {
+  return new Promise((resolve, reject) => {
+    clearTimeout(videoIdle);
+    videoWorker ??= new Worker(new URL('./video/worker.js', import.meta.url), { type: 'module' });
+    const w = videoWorker, id = ++videoSeq;
+    const finish = (fn, value, restart) => {
+      clearTimeout(timer); w.onmessage = w.onerror = null;
+      // WebAssembly memory never shrinks: drop the worker once the batch is over.
+      if (restart) stopVideoWorker(); else videoIdle = setTimeout(stopVideoWorker, 20000);
+      fn(value);
+    };
+    const timer = setTimeout(() => finish(reject, new Error('Video terlalu berat untuk dibaca di browser ini (lebih dari 90 detik).'), true), VIDEO_TIMEOUT);
+    w.onerror = (e) => { e.preventDefault(); finish(reject, new Error('Decoder video gagal dimuat. Periksa koneksi, lalu coba lagi.'), true); };
+    w.onmessage = ({ data }) => {
+      if (data.id !== id) return;
+      if (data.error) finish(reject, new Error(data.error), data.fatal); else finish(resolve, data);
+    };
+    w.postMessage({ id, file, maxPx });
+  });
+}
+
+/** An upright canvas with a representative frame. Queued: one 4K decode at a time is enough memory. */
+function videoFrame(file, maxPx) {
+  const job = videoQueue.then(async () => {
+    const f = await decodeVideo(file, maxPx);
+    const flat = new OffscreenCanvas(f.width, f.height);
+    flat.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f.pixels.buffer), f.width, f.height), 0, 0);
+    if (!f.rotation) return flat;
+    const side = f.rotation % 180 !== 0;
+    const out = new OffscreenCanvas(side ? f.height : f.width, side ? f.width : f.height);
+    const g = out.getContext('2d');
+    g.translate(out.width / 2, out.height / 2);
+    g.rotate((f.rotation * Math.PI) / 180);
+    g.drawImage(flat, -f.width / 2, -f.height / 2);
+    return out;
+  });
+  videoQueue = job.catch(() => {});
+  return job;
+}
+
 // ------------------------------------------------------------------ embedding
 
 const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -338,7 +386,7 @@ async function route(method, url, body) {
       const pr = await call(async () => core.prepare(await bytesOf(body)));
       return json(await storePrepared(uid, pr, pr.source));
     }
-    throw new ApiError(422, 'Versi web tidak punya FFmpeg. Pakai aplikasi desktop untuk video dengan codec ini.');
+    throw new ApiError(422, 'Versi web membaca video langsung di browser, bukan lewat endpoint ini.');
   }
   const data = () => (body ? body.text().then((t) => (t ? JSON.parse(t) : {})) : Promise.resolve({}));
   switch (`${method} ${p}`) {
@@ -452,6 +500,7 @@ async function boot() {
   window.SMS_WEB = {
     thumbUrl: (uid) => thumbUrls.get(uid) || null,
     rawFile,
+    videoFrame,
     keepFile: (uid, file) => sessionFiles.set(uid, file),
     hasFile: (uid) => sessionFiles.has(uid) || !!registry[uid],
     finishEmbed: async () => flushZip(true),

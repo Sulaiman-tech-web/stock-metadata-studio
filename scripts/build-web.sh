@@ -24,6 +24,8 @@ if command -v wasm-opt >/dev/null; then
 fi
 
 cp web/app.js web/style.css webapp/web-backend.js webapp/_headers "$OUT/"
+mkdir -p "$OUT/video"
+cp -r webapp/video/worker.js webapp/video/pkg "$OUT/video/" # prebuilt, see webapp/video/build.sh
 cp assets/icon.png "$OUT/icon.png"
 cp assets/icon.ico "$OUT/favicon.ico"
 python3 webapp/make_index.py web/index.html "$OUT/index.html"

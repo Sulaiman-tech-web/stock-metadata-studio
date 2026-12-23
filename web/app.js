@@ -152,19 +152,37 @@ function loadSvg(blob) {
 function loadVideoFrame(src, isUrl = false) {
   return new Promise((resolve, reject) => {
     const url = isUrl ? src : URL.createObjectURL(src); const v = el('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
-    const cleanup = () => { if (!isUrl) URL.revokeObjectURL(url); };
-    const fail = (m) => { cleanup(); reject(new Error(m)); };
+    // Detach the file first: a player still reading a revoked URL logs errors and keeps its buffers.
+    const cleanup = () => {
+      v.onloadedmetadata = v.onseeked = v.onerror = null; v.removeAttribute('src'); v.load();
+      if (!isUrl) URL.revokeObjectURL(url);
+    };
+    const fail = (m) => { clearTimeout(t); cleanup(); reject(new Error(m)); };
     const t = setTimeout(() => fail('Video timeout'), 30000);
     v.onloadedmetadata = () => { v.currentTime = Math.min(1.5, (v.duration || 2) * 0.3); };
-    v.onseeked = () => { clearTimeout(t); resolve({ src: v, w: v.videoWidth, h: v.videoHeight, done: cleanup }); };
+    v.onseeked = () => {
+      clearTimeout(t);
+      // Audio plays but the picture codec is unknown: some browsers report success with a 0x0 frame.
+      if (!v.videoWidth) return fail('Codec video tidak didukung browser');
+      resolve({ src: v, w: v.videoWidth, h: v.videoHeight, done: cleanup });
+    };
     v.onerror = () => { clearTimeout(t); fail('Codec video tidak didukung browser'); };
     v.src = url;
   });
 }
+/** The browser's own player first (hardware, instant); on the web, the bundled decoder for the rest. */
+async function videoMedia(blob, rawUrl) {
+  try { return await loadVideoFrame(rawUrl || blob, !!rawUrl); }
+  catch (e) {
+    if (!WEB || !blob) throw e;
+    const c = await WEB.videoFrame(blob, PREVIEW_PX);
+    return { src: c, w: c.width, h: c.height, done: () => {} };
+  }
+}
 async function makePreviewBlob(blob, ext, rawUrl) {
   let media;
   if (ext === 'svg') media = await loadSvg(blob);
-  else if (VIDEO_EXT.includes(ext) || blob?.type?.startsWith('video/')) media = await loadVideoFrame(rawUrl || blob, !!rawUrl);
+  else if (VIDEO_EXT.includes(ext) || blob?.type?.startsWith('video/')) media = await videoMedia(blob, rawUrl);
   else { const bmp = await createImageBitmap(blob); media = { src: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close() }; }
   try { return { blob: await drawToBlob(media.src, media.w, media.h, PREVIEW_PX, 0.88), width: media.w, height: media.h }; }
   finally { media.done(); }
@@ -190,7 +208,7 @@ async function uploadVideo(item, file) {
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   item.hasPreview = true; item.dhash = data.dhash || ''; item.thumbV = (item.thumbV || 0) + 1; item.previewError = ''; item.previewFrom = 'ffmpeg';
 }
-const CODEC_HELP = WEB ? 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca browser ini.' : 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca WebView2.';
+const CODEC_HELP = WEB ? 'Video ini tidak bisa dibaca.' : 'Codec video ini (mis. HEVC/H.265 atau ProRes) tidak bisa dibaca WebView2.';
 /** Thumbnail URL: the local server's cache, or (web) an object URL from browser storage. */
 const thumbUrl = (item) => WEB ? WEB.thumbUrl(item.uid) : `/api/assets/${item.uid}/thumb?v=${item.thumbV || 0}`;
 
@@ -218,9 +236,11 @@ async function addFiles(fileList) {
     if (canPreview) { try { prev = await makePreviewBlob(previewFile, extOf(previewFile.name)); } catch (e) { browserError = e.message; console.warn(e); } }
     if (existing && prev) { try { await uploadPreview(existing, prev.blob); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
     if (existing && canPreview && IMAGE_EXT.includes(extOf(previewFile.name))) { try { await uploadSource(existing, previewFile); attached++; renderQueueItem(existing); } catch { failed++; } continue; }
-    if (items.some(i => i.filename === main.name && i.source !== 'folder')) continue; // already in queue
-    const item = newItem({ filename: main.name, files: group.map(f => f.name), kind: kindFromExt(extOf(main.name)),
-      orientation: prev ? (prev.width > prev.height * 1.05 ? 'landscape' : prev.height > prev.width * 1.05 ? 'portrait' : 'square') : 'none' });
+    const queued = items.find(i => i.filename === main.name && i.source !== 'folder');
+    if (queued?.hasPreview) continue; // already in queue
+    // In the queue without a preview: dropping the file again retries it, keeping its metadata.
+    const item = queued || newItem({ filename: main.name, files: group.map(f => f.name), kind: kindFromExt(extOf(main.name)) });
+    if (prev) item.orientation = prev.width > prev.height * 1.05 ? 'landscape' : prev.height > prev.width * 1.05 ? 'portrait' : 'square';
     if (WEB) WEB.keepFile(item.uid, main); // web: the original, for "Tulis ke file" (download as ZIP)
     if (prev) { try { await uploadPreview(item, prev.blob); } catch (e) { failed++; console.warn(e); } }
     // Browser could not decode it (TIFF, CMYK oddities, EPS/AI): let the server try the original file.
@@ -231,9 +251,10 @@ async function addFiles(fileList) {
       notify(`Mengambil frame dengan FFmpeg: ${videoFile.name}…`, 'info');
       try { await uploadVideo(item, videoFile); } catch (e) { item.previewError = e.message; console.warn(e); }
     }
-    else if (videoFile) item.previewError = CODEC_HELP;
+    else if (videoFile) item.previewError = WEB && browserError ? browserError : CODEC_HELP;
     else if (!item.hasPreview && browserError) item.previewError = `Pratinjau gagal: ${browserError}`;
     if (!item.hasPreview) noPreview++;
+    if (queued) { if (item.hasPreview) attached++; renderQueueItem(item); continue; }
     items.push(item); appendQueueRow(item); added++;
   }
   if (!selected && items.length) selected = items[0].uid;
@@ -318,7 +339,7 @@ async function prepareFolderPreviews() {
         await uploadPreview(it, prev.blob); it.needsBrowserPreview = false; renderQueueItem(it);
       } catch (e) {
         const isVideo = VIDEO_EXT.includes(extOf(it.filename));
-        it.previewError = isVideo ? CODEC_HELP : e.message; console.warn(e);
+        it.previewError = isVideo && !WEB ? CODEC_HELP : e.message; console.warn(e);
         if (isVideo && settings?.ffmpeg) {
           // The server reads the file from disk directly: no upload needed in folder mode.
           try {
@@ -379,7 +400,7 @@ async function processItem(item) {
 function noPreviewReason(item) {
   const ext = extOf(item.filename);
   if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript || WEB ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu ↻ Ulangi.`;
-  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : WEB ? 'Seret JPG bernama sama (frame dari video), coba browser lain, atau pakai aplikasi desktop dengan FFmpeg' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu ↻ Ulangi.`;
+  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : WEB ? 'Seret ulang file, atau seret JPG bernama sama (frame dari video)' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu ↻ Ulangi.`;
   if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
   return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
 }
@@ -807,9 +828,9 @@ function renderProviderCards() {
 }
 function renderGhostscript() {
   if (WEB) {
-    $('#gsState').className = 'keystate no'; $('#ffState').className = 'keystate no';
+    $('#gsState').className = 'keystate no'; $('#ffState').className = 'keystate ok';
     $('#gsState').textContent = '○ Versi web: EPS/AI memakai thumbnail yang tersemat di file (±256 px). Untuk render penuh dengan Ghostscript, pakai aplikasi desktop atau sertakan JPG bernama sama.';
-    $('#ffState').textContent = '○ Versi web: video dibaca oleh browser ini. Codec yang tidak didukung (sering HEVC/ProRes) hanya dibaca dari nama file; aplikasi desktop dengan FFmpeg bisa membacanya.';
+    $('#ffState').textContent = '✓ Video HEVC/H.265, ProRes, DNxHD dan lainnya dibaca langsung di browser ini. File tidak diunggah.';
     return;
   }
   const ff = settings.ffmpeg, fbox = $('#ffState');

@@ -27,7 +27,9 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.100 --locked
           npm install -g binaryen
       - name: Test
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          node webapp/video/test.mjs
       - name: Build static site
         run: scripts/build-web.sh
       - uses: actions/upload-pages-artifact@v3
