@@ -38,6 +38,7 @@ tower = { version = "0.5", features = ["util"] }
 # Web version: timers for retry backoff in the browser.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
 
 # Windows desktop shell (native window via Microsoft Edge WebView2). Not built on Linux/macOS.
 [target.'cfg(windows)'.dependencies]

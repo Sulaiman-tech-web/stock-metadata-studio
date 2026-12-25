@@ -91,7 +91,7 @@ Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbar
    - **File:** seret file ke panel kiri. Untuk vektor, sertakan `nama.eps` **dan** `nama.jpg`.
    - **Teks:** satu deskripsi per baris.
 3. Atur bahasa, jumlah keyword, keyword wajib, dan petunjuk default (misalnya lokasi). Simpan sebagai **preset** bila sering dipakai.
-4. Tekan **Generate metadata**. Panel kiri menampilkan perkiraan token/biaya. Proses berjalan paralel dan otomatis melambat saat kena rate limit.
+4. Tekan **Generate metadata**. Panel kiri menampilkan perkiraan token/biaya. Proses berjalan paralel. Saat kena limit per menit, antrean menunggu sesuai waktu dari penyedia lalu lanjut sendiri; aset tidak ditandai gagal. Bila kuota harian atau saldo habis, proses berhenti dan sisanya tetap di antrean.
 5. Pilih **platform tujuan** di panel kanan. Skor kualitas per aset muncul di antrean; filter **Perlu dicek** menampilkan aset dengan skor < 80. Perbaiki lewat editor atau **Edit massal**.
 6. Kirim ke portal:
    - **↓ Unduh CSV** untuk platform yang dipilih, atau
@@ -153,7 +153,7 @@ Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbar
 ## Pengembangan
 
 ```bash
-cargo test --workspace           # 73 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
+cargo test --workspace           # 75 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)

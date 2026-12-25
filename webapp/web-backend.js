@@ -90,7 +90,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 /** Errors thrown by the wasm core are JSON strings {status, error}. */
 function coreError(e) {
   if (typeof e === 'string') {
-    try { const v = JSON.parse(e); if (v && v.error) return new ApiError(v.status || 400, v.error); } catch { /* not JSON */ }
+    try { const v = JSON.parse(e); if (v && v.error) return Object.assign(new ApiError(v.status || 400, v.error), { quota: v.quota, retry_after_ms: v.retry_after_ms }); } catch { /* not JSON */ }
     return new ApiError(500, e);
   }
   return e instanceof ApiError ? e : new ApiError(500, e?.message || String(e));
@@ -435,7 +435,7 @@ window.fetch = async (input, init = {}) => {
   const method = (init.method || (typeof input === 'string' ? 'GET' : input.method) || 'GET').toUpperCase();
   const body = init.body === undefined || init.body === null ? null : init.body instanceof Blob ? init.body : new Blob([init.body]);
   try { return await route(method, url, body); }
-  catch (e) { const err = coreError(e); if (err.status >= 500) console.error(e); return json({ error: err.message }, err.status || 500); }
+  catch (e) { const err = coreError(e); if (err.status >= 500) console.error(e); return json({ error: err.message, quota: err.quota, retry_after_ms: err.retry_after_ms }, err.status || 500); }
 };
 
 // ------------------------------------------------------------------ boot
