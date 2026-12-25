@@ -83,7 +83,7 @@ async function api(path, body, method) {
   const res = await fetch(path, init);
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json().catch(() => ({})) : null;
-  if (!res.ok) { const e = new Error((data && data.error) || `HTTP ${res.status}`); e.status = res.status; throw e; }
+  if (!res.ok) { const e = new Error((data && data.error) || `HTTP ${res.status}`); e.status = res.status; e.quota = data?.quota || ''; e.retryAfter = data?.retry_after_ms || 0; throw e; }
   return data ?? res;
 }
 async function copyText(text, label) {
@@ -418,10 +418,10 @@ function addUsage(item, meta) {
   const slot = item.usage[key] || (item.usage[key] = { i: 0, o: 0 });
   slot.i += u.input_tokens || 0; slot.o += u.output_tokens || 0;
 }
-/** @returns 'ok' | 'error' | 'rate' */
+/** @returns {outcome: 'ok' | 'error' | 'rate', error} */
 async function processItem(item) {
   item.status = 'working'; item.error = ''; renderQueueItem(item); if (item.uid === selected) renderEditor();
-  let outcome = 'ok';
+  let outcome = 'ok', error = null;
   try {
     const hint = [opts.hintTemplate, item.hint].map(s => (s || '').trim()).filter(Boolean).join('. ');
     const meta = await api('/api/analyze', { filename: item.filename, hint, asset_uid: item.hasPreview ? item.uid : null, engine: opts.engine, options: requestOptions(item) });
@@ -433,17 +433,18 @@ async function processItem(item) {
       meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : WEB ? ' atau pakai aplikasi desktop dengan Ghostscript agar file vektor dirender penuh' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
     }
     addUsage(item, meta);
-    item.meta = meta; item.status = 'done'; item.retries = 0;
+    item.meta = meta; item.status = 'done';
     quickQc(item);
   } catch (e) {
-    if (e.status === 429) { outcome = 'rate'; item.status = 'pending'; item.error = e.message; }
+    error = e;
+    if (e.status === 429) { outcome = 'rate'; item.status = 'pending'; item.error = ''; }
     else {
       outcome = 'error'; item.status = 'error'; item.error = e.message || 'Gagal';
       if (e.status === 401 || /API key/i.test(item.error)) stopRequested = true; // no point retrying the rest
     }
   }
   renderQueueItem(item); updateCounts(); if (item.uid === selected) renderEditor(); persist();
-  return outcome;
+  return { outcome, error };
 }
 function noPreviewReason(item) {
   const ext = extOf(item.filename);
@@ -458,36 +459,86 @@ async function run(targets) {
   if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].usable) { openSettings(); return notify('Lengkapi API key / endpoint dulu, atau pilih mesin Lokal.', 'error'); }
   running = true; stopRequested = false; setRunning(true);
   const total = targets.length; let finished = 0; const queue = [...targets];
-  let limit = opts.engine === 'ai' ? (settings?.concurrency || 3) : 8;
-  const startLimit = limit;
+  const startLimit = opts.engine === 'ai' ? (settings?.concurrency || 3) : 8;
+  const pace = newPace(startLimit); let halted = '';
   const bar = $('#progressBar'); $('#progress').classList.add('on'); bar.style.width = '0%';
-  const worker = async (idx) => {
+  const worker = async () => {
     while (queue.length && !stopRequested) {
-      if (idx >= limit) return; // auto-throttle retired this worker
-      const item = queue.shift();
-      const outcome = await processItem(item);
+      const item = await nextItem(pace, queue, () => `${finished}/${total} selesai`);
+      if (!item) break;
+      const { outcome, error } = await processItem(item);
+      pace.active--;
       if (outcome === 'rate') {
-        item.retries = (item.retries || 0) + 1;
-        if (item.retries <= 3) {
-          limit = Math.max(1, limit - 1);
-          notify(`Kena rate limit — paralel diturunkan ke ${limit}, mencoba lagi dalam ${4 * item.retries} detik…`, 'info');
-          queue.push(item); await sleep(4000 * item.retries); continue;
-        }
-        item.status = 'error'; renderQueueItem(item); updateCounts();
+        queue.unshift(item); // still waiting for its turn, not failed
+        halted ||= slowDown(pace, error);
+        if (halted) stopRequested = true;
+        continue;
       }
+      if (outcome === 'ok') speedUp(pace);
       finished++; bar.style.width = `${Math.round(finished / total * 100)}%`; updateEstimate();
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, total) }, (_, i) => worker(i)));
+  await Promise.all(Array.from({ length: Math.min(startLimit, total) }, worker));
   running = false; setRunning(false);
   setTimeout(() => $('#progress').classList.remove('on'), 800);
   const errs = targets.filter(i => i.status === 'error');
-  const throttled = limit < startLimit ? ` Paralel turun ke ${limit} karena rate limit — pertimbangkan menurunkannya di Pengaturan.` : '';
-  if (errs.length) notify(`${finished - errs.length}/${total} berhasil. ${errs.length} gagal — contoh: ${errs[0].error}${throttled}`, 'error');
+  if (halted) notify(`${halted} ${finished}/${total} selesai dan tersimpan; ${total - finished} sisanya tetap di antrean. Klik Generate metadata lagi untuk melanjutkan.`, 'error');
+  else if (errs.length) notify(`${finished - errs.length}/${total} berhasil. ${errs.length} gagal — contoh: ${errs[0].error}`, 'error');
   else if (stopRequested) notify(`Dihentikan. ${finished}/${total} diproses.`, 'info');
-  else notify(`${total} aset selesai.${throttled} Mengecek kualitas…`);
+  else notify(`${total} aset selesai.${pace.limited ? ` Sempat menunggu limit penyedia ${pace.limited}×.` : ''} Mengecek kualitas…`);
   if (!stopRequested && items.some(i => i.meta)) fullQc(true);
   persist();
+}
+
+// Pace of a batch. A provider's per-minute limit pauses the whole queue, then requests are spaced
+// to the rate that worked before the limit; the pace recovers slowly while requests succeed.
+const MAX_WAIT = 15 * 60000, MAX_PAUSES = 8;
+const newPace = (max) => ({ max, parallel: max, active: 0, gap: 0, notedAt: 0, nextStart: 0, pauseUntil: 0, streak: 0, limited: 0, oks: 0, recent: [] });
+/** The next item once the pace allows a request; null = the queue is empty or stopped. */
+async function nextItem(pace, queue, progress) {
+  for (;;) {
+    if (!queue.length || stopRequested) return null;
+    const now = Date.now();
+    if (now < pace.pauseUntil) {
+      if (now - pace.notedAt >= 900) { pace.notedAt = now; notify(`Menunggu limit penyedia AI: lanjut otomatis dalam ${Math.ceil((pace.pauseUntil - now) / 1000)} detik · ${progress()}.`, 'info'); }
+      await steadySleep(Math.min(1000, pace.pauseUntil - now));
+    } else if (pace.active >= pace.parallel) await steadySleep(500);
+    else if (now < pace.nextStart) await steadySleep(Math.min(500, pace.nextStart - now));
+    else { pace.nextStart = now + pace.gap; pace.active++; return queue.shift(); }
+  }
+}
+function speedUp(pace) {
+  const now = Date.now();
+  pace.streak = 0; pace.recent = [...pace.recent.filter(t => now - t < 60000), now];
+  if (++pace.oks % 10) return;
+  pace.parallel = Math.min(pace.max, pace.parallel + 1); pace.gap = pace.gap < 200 ? 0 : pace.gap * 0.9;
+}
+/** Pause after a rate limit. Returns a message when waiting makes no sense and the run must stop. */
+function slowDown(pace, e) {
+  if (e.quota === 'exhausted') return `${e.message}. Kuota ini tidak pulih dalam hitungan menit: tunggu reset harian, isi saldo / aktifkan billing, atau pilih penyedia cadangan di Pengaturan AI.`;
+  const now = Date.now(), wait = e.retryAfter || 0;
+  if (wait > MAX_WAIT) return `${e.message}. Penyedia meminta menunggu ${Math.ceil(wait / 60000)} menit.`;
+  if (now < pace.pauseUntil) { pace.pauseUntil = Math.max(pace.pauseUntil, now + wait); return ''; } // same burst
+  if (++pace.streak > MAX_PAUSES) return `${e.message}. Masih ditolak setelah ${MAX_PAUSES} kali menunggu.`;
+  const perMinute = pace.recent.filter(t => now - t < 60000).length;
+  pace.limited++; pace.parallel = Math.max(1, Math.floor(pace.parallel / 2));
+  pace.gap = Math.min(20000, Math.max(pace.gap * 1.3, perMinute ? 60000 / perMinute : 0));
+  const backoff = pace.streak > 1 ? Math.min(300000, 15000 * 2 ** (pace.streak - 1)) : wait ? 0 : 15000;
+  pace.pauseUntil = now + Math.max(wait + 500, backoff);
+  return '';
+}
+let timerWorker = null, timerSeq = 0; const timerWaits = new Map();
+/** sleep() that keeps its pace in a background tab (see timer.js). */
+function steadySleep(ms) {
+  if (timerWorker === null) {
+    try {
+      timerWorker = new Worker('timer.js');
+      timerWorker.onmessage = ({ data }) => { timerWaits.get(data)?.(); timerWaits.delete(data); };
+      timerWorker.onerror = () => { timerWorker = false; for (const done of timerWaits.values()) done(); timerWaits.clear(); };
+    } catch { timerWorker = false; }
+  }
+  if (!timerWorker) return sleep(ms);
+  return new Promise((resolve) => { const id = ++timerSeq; timerWaits.set(id, resolve); timerWorker.postMessage({ id, ms }); });
 }
 function pendingItems() { return items.filter(i => i.status === 'pending' || i.status === 'error'); }
 function updateRunLabel() {

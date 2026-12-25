@@ -2662,6 +2662,7 @@ dependencies = [
  "gloo-timers",
  "http-body-util",
  "image",
+ "js-sys",
  "reqwest",
  "rfd",
  "serde",

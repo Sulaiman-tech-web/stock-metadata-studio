@@ -99,7 +99,11 @@ pub async fn analyze(cfg: String, request: String, preview: Option<Vec<u8>>) -> 
     let image = image_b64.as_deref().map(|data| ai::ImageInput { mime: "image/jpeg", data_b64: data });
     match ai::generate_with_fallback(&http(), &cfg.chain(), image, &req.hint, &req.filename, &req.options).await {
         Ok(meta) => Ok(serde_json::to_string(&meta).unwrap_or_default()),
-        Err(e) => Err(fail(ai::http_status(&e), e.message)),
+        Err(e) => {
+            let mut body = ai::error_body(&e);
+            body["status"] = json!(ai::http_status(&e));
+            Err(JsValue::from_str(&body.to_string()))
+        }
     }
 }
 

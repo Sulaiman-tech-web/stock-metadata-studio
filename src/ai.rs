@@ -6,7 +6,19 @@ use crate::models::{sanitize, Metadata, Options, Usage, ADOBE_CATEGORIES};
 use crate::providers::{self, Protocol, ProviderSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
+
+/// What a "too many requests" answer means for the rest of a batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quota {
+    /// Per-minute limit: the same request works again after a short wait.
+    Short,
+    /// Daily quota or balance used up: waiting a few minutes does not help.
+    Exhausted,
+}
 
 #[derive(Debug)]
 pub struct AiError {
@@ -14,15 +26,17 @@ pub struct AiError {
     pub message: String,
     pub retryable: bool,
     pub retry_after: Option<Duration>,
+    /// Set for rate limits and used-up quotas only.
+    pub quota: Option<Quota>,
 }
 
 impl AiError {
     fn new(status: Option<u16>, message: impl Into<String>) -> Self {
         let retryable = matches!(status, None | Some(408 | 429 | 500 | 502 | 503 | 504 | 529));
-        Self { status, message: message.into(), retryable, retry_after: None }
+        Self { status, message: message.into(), retryable, retry_after: None, quota: None }
     }
     pub fn fatal(message: impl Into<String>) -> Self {
-        Self { status: None, message: message.into(), retryable: false, retry_after: None }
+        Self { status: None, message: message.into(), retryable: false, retry_after: None, quota: None }
     }
 }
 
@@ -189,7 +203,42 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<f64>().ok())
-        .map(|s| Duration::from_secs_f64(s.clamp(0.5, 30.0)))
+        .map(|s| Duration::from_secs_f64(s.clamp(0.5, 86_400.0)))
+}
+
+/// "7m12.5s", "34.07s", "340ms", "1h2m" at the start of `text`.
+fn parse_wait(text: &str) -> Option<Duration> {
+    let (mut rest, mut secs, mut found) = (text.trim_start(), 0.0, false);
+    loop {
+        let n = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
+        let Ok(value) = rest[..n].parse::<f64>() else { break };
+        rest = rest[n..].trim_start();
+        let units = [("ms", 0.001), ("h", 3600.0), ("m", 60.0), ("s", 1.0)];
+        let Some((unit, scale)) = units.into_iter().find(|(u, _)| rest.starts_with(u)) else { break };
+        secs += value * scale;
+        found = true;
+        rest = &rest[unit.len()..];
+    }
+    (found && secs.is_finite()).then(|| Duration::from_secs_f64(secs.clamp(0.5, 86_400.0)))
+}
+
+/// Read the wait and the kind of limit from a 429/402 body. Browsers hide the Retry-After header
+/// of most providers, so the body is the main source on the web.
+fn quota_info(status: u16, body: &Value) -> (Option<Duration>, Quota) {
+    let text = body.to_string().to_lowercase();
+    // Gemini: error.details[] holds RetryInfo.retryDelay and QuotaFailure.violations[].quotaId.
+    let details = body.pointer("/error/details").and_then(Value::as_array);
+    let wait = details
+        .into_iter()
+        .flatten()
+        .find_map(|d| d.get("retryDelay").and_then(Value::as_str))
+        .and_then(parse_wait)
+        .or_else(|| ["try again in ", "retry in "].iter().find_map(|k| parse_wait(&text[text.find(k)? + k.len()..])));
+    let used_up = status == 402
+        || ["perday", "per day", "per-day", "insufficient_quota", "insufficient balance", "insufficient credit", "credit balance"]
+            .iter()
+            .any(|k| text.contains(k));
+    (wait, if used_up { Quota::Exhausted } else { Quota::Short })
 }
 
 fn api_error_message(body: &Value, fallback: &str) -> String {
@@ -241,11 +290,19 @@ async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result
             400 if detail.to_lowercase().contains("api key") => " (API key tidak valid)",
             401 | 403 => " (API key salah atau tidak punya akses ke model ini)",
             404 => " (nama model tidak ditemukan — periksa di Pengaturan)",
-            429 => " (kena rate limit / kuota habis)",
             _ => "",
         };
         let mut err = AiError::new(Some(status.as_u16()), format!("{provider_label} {}: {detail}{hint}", status.as_u16()));
         err.retry_after = wait;
+        if matches!(status.as_u16(), 402 | 429) {
+            let (body_wait, quota) = quota_info(status.as_u16(), &body);
+            err.retry_after = wait.or(body_wait);
+            err.quota = Some(quota);
+            err.message.push_str(match quota {
+                Quota::Short => " (limit per menit)",
+                Quota::Exhausted => " (kuota harian / saldo habis)",
+            });
+        }
         return Err(err);
     }
     Ok(body)
@@ -542,7 +599,8 @@ async fn call_once(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> R
     }
 }
 
-/// Call the provider with up to 3 attempts (exponential backoff, honours Retry-After).
+/// Call the provider with up to 3 attempts (exponential backoff, honours Retry-After). Rate limits
+/// are returned at once: retrying here would spend more of the same quota, so the caller waits.
 pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metadata, AiError> {
     let spec = providers::spec(job.provider);
     if spec.key_required && job.api_key.is_empty() {
@@ -581,9 +639,9 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
                 meta.usage = spent;
                 return Ok(meta);
             }
-            Err(err) if err.retryable && attempt < 3 => {
+            Err(err) if err.retryable && err.quota.is_none() && attempt < 3 => {
                 let backoff = err.retry_after.unwrap_or(Duration::from_millis(1500 * 2u64.pow(attempt - 1)));
-                sleep(backoff).await;
+                sleep(backoff.min(Duration::from_secs(30))).await;
             }
             Err(err) => return Err(err),
         }
@@ -594,6 +652,63 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
 /// and account problems (bad key, no access to the model, unknown model).
 pub fn should_fall_back(e: &AiError) -> bool {
     e.retryable || matches!(e.status, Some(401..=404))
+}
+
+fn now_ms() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+    #[cfg(target_arch = "wasm32")]
+    return js_sys::Date::now();
+}
+
+struct Cooldown {
+    until_ms: f64,
+    message: String,
+    quota: Quota,
+}
+
+/// Providers that recently answered "too many requests". Until the wait is over they are skipped
+/// without a request, so a batch neither hammers a limited provider nor delays its fallback.
+static COOLDOWNS: LazyLock<Mutex<HashMap<u64, Cooldown>>> = LazyLock::new(Default::default);
+
+fn cooldown_key(r: &crate::config::Resolved) -> u64 {
+    let mut h = DefaultHasher::new();
+    (&r.provider, &r.base_url, &r.model, &r.api_key).hash(&mut h);
+    h.finish()
+}
+
+fn cooling_down(key: u64) -> Option<AiError> {
+    let mut map = COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let c = map.get(&key)?;
+    let left = c.until_ms - now_ms();
+    if left <= 0.0 {
+        map.remove(&key);
+        return None;
+    }
+    let mut e = AiError::new(Some(429), c.message.clone());
+    e.quota = Some(c.quota);
+    e.retry_after = Some(Duration::from_secs_f64(left / 1000.0));
+    Some(e)
+}
+
+fn start_cooldown(key: u64, e: &AiError) {
+    let Some(quota) = e.quota else { return };
+    let wait = match quota {
+        Quota::Short => e.retry_after.unwrap_or(Duration::from_secs(15)),
+        // Short on purpose: a top-up or a new plan should work without a restart.
+        Quota::Exhausted => Duration::from_secs(60),
+    };
+    let c = Cooldown { until_ms: now_ms() + wait.as_secs_f64() * 1000.0, message: e.message.clone(), quota };
+    COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, c);
+}
+
+/// JSON body for a failed request; the UI uses the extra fields to pause or stop its queue.
+pub fn error_body(e: &AiError) -> Value {
+    json!({
+        "error": e.message,
+        "quota": e.quota.map(|q| match q { Quota::Short => "short", Quota::Exhausted => "exhausted" }),
+        "retry_after_ms": e.retry_after.map(|d| d.as_millis() as u64),
+    })
 }
 
 /// Try the primary provider, then each fallback. The first error is reported if all fail,
@@ -607,6 +722,8 @@ pub async fn generate_with_fallback(
     options: &Options,
 ) -> Result<Metadata, AiError> {
     let mut first_err: Option<(String, AiError)> = None;
+    // Shortest wait among the providers that are only limited per minute.
+    let mut shortest: Option<Duration> = None;
     for (i, r) in chain.iter().enumerate() {
         let job = AiJob {
             provider: &r.provider,
@@ -618,7 +735,12 @@ pub async fn generate_with_fallback(
             filename,
             options,
         };
-        match generate(http, &job).await {
+        let key = cooldown_key(r);
+        let result = match cooling_down(key) {
+            Some(e) => Err(e),
+            None => generate(http, &job).await.inspect_err(|e| start_cooldown(key, e)),
+        };
+        match result {
             Ok(mut meta) => {
                 if let Some((failed, e)) = &first_err {
                     let label = providers::spec(&r.provider).label;
@@ -636,6 +758,10 @@ pub async fn generate_with_fallback(
             }
             Err(e) => {
                 let more = i + 1 < chain.len() && should_fall_back(&e);
+                if e.quota == Some(Quota::Short) {
+                    let wait = e.retry_after.unwrap_or(Duration::from_secs(15));
+                    shortest = Some(shortest.map_or(wait, |s| s.min(wait)));
+                }
                 if first_err.is_none() {
                     first_err = Some((providers::spec(&r.provider).label.to_string(), e));
                 } else if let Some((_, first)) = first_err.as_mut() {
@@ -648,6 +774,12 @@ pub async fn generate_with_fallback(
             }
         }
     }
+    // One provider that recovers soon is enough for the batch to go on.
+    if let (Some(wait), Some((_, e))) = (shortest, first_err.as_mut()) {
+        e.status = Some(429);
+        e.quota = Some(Quota::Short);
+        e.retry_after = Some(wait);
+    }
     Err(first_err.map(|(_, e)| e).unwrap_or_else(|| AiError::fatal("Tidak ada penyedia AI yang dikonfigurasi.")))
 }
 
@@ -655,14 +787,16 @@ pub async fn generate_with_fallback(
 pub async fn test_connection(http: &reqwest::Client, r: &crate::config::Resolved) -> Result<Metadata, AiError> {
     let options = Options { language: "en".into(), asset_type: "photo".into(), keyword_target: 10, ..Default::default() };
     let job = AiJob { provider: &r.provider, base_url: &r.base_url, model: &r.model, api_key: &r.api_key, image: None, hint: "a red apple on a wooden table", filename: "", options: &options };
-    generate(http, &job).await
+    let meta = generate(http, &job).await?;
+    COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner()).remove(&cooldown_key(r));
+    Ok(meta)
 }
 
 /// HTTP status the local server answers with for an AI error.
 pub fn http_status(e: &AiError) -> u16 {
     match e.status {
         Some(401 | 403) => 401,
-        Some(429) => 429,
+        Some(402 | 429) => 429,
         Some(400 | 404) => 400,
         None if !e.retryable => 400,
         _ => 502,
@@ -672,6 +806,58 @@ pub fn http_status(e: &AiError) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_wait_and_kind_of_limit() {
+        let secs = |v: &Value| quota_info(429, v).0.map(|d| d.as_secs_f64());
+        let minute = json!({"error":{"message":"You exceeded your current quota, please check your plan","details":[
+            {"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},{"retryDelay":"34.5s"}]}});
+        assert_eq!(quota_info(429, &minute).1, Quota::Short);
+        assert_eq!(secs(&minute), Some(34.5));
+        let day = json!({"error":{"message":"quota","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}});
+        assert_eq!(quota_info(429, &day), (None, Quota::Exhausted));
+        let groq = json!({"error":{"message":"Rate limit reached on tokens per minute (TPM). Please try again in 1m2.5s."}});
+        assert_eq!((secs(&groq), quota_info(429, &groq).1), (Some(62.5), Quota::Short));
+        assert_eq!(quota_info(429, &json!({"error":{"code":"insufficient_quota"}})).1, Quota::Exhausted);
+        assert_eq!(quota_info(402, &Value::Null).1, Quota::Exhausted);
+        assert_eq!(parse_wait("840ms"), Some(Duration::from_millis(840)));
+        assert_eq!(parse_wait("soon"), None);
+    }
+
+    /// Local stand-in for an OpenAI-compatible provider: counts requests, always answers `status`.
+    async fn stub(status: u16, body: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let app = axum::Router::new().fallback(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { (axum::http::StatusCode::from_u16(status).unwrap(), [("content-type", "application/json")], body) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (url, hits)
+    }
+
+    #[tokio::test]
+    async fn limited_provider_is_asked_once_and_fallback_takes_over() {
+        const OK: &str = r#"{"choices":[{"message":{"content":"{\"title\":\"Red apple on table\",\"description\":\"d\",\"keywords\":[\"apple\"],\"category_id\":7}"}}]}"#;
+        let (limited, limited_hits) = stub(429, r#"{"error":{"message":"Please try again in 40s"}}"#).await;
+        let (good, good_hits) = stub(200, OK).await;
+        let r = |url: &str| crate::config::Resolved { provider: "custom".into(), base_url: url.into(), model: "m".into(), api_key: String::new() };
+        let (http, options) = (reqwest::Client::new(), Options::default());
+        let hits = |h: &std::sync::Arc<std::sync::atomic::AtomicUsize>| h.load(std::sync::atomic::Ordering::SeqCst);
+
+        for _ in 0..3 {
+            let e = generate_with_fallback(&http, &[r(&limited)], None, "apple", "", &options).await.unwrap_err();
+            assert_eq!((http_status(&e), e.quota), (429, Some(Quota::Short)));
+            assert!(e.retry_after.unwrap() > Duration::from_secs(35));
+        }
+        assert_eq!(hits(&limited_hits), 1, "a limited provider must not be hammered");
+        for _ in 0..2 {
+            generate_with_fallback(&http, &[r(&limited), r(&good)], None, "apple", "", &options).await.unwrap();
+        }
+        assert_eq!((hits(&limited_hits), hits(&good_hits)), (1, 2));
+    }
 
     #[test]
     fn parses_fenced_json_and_string_keywords() {

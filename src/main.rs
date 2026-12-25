@@ -29,6 +29,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
+const TIMER_JS: &str = include_str!("../web/timer.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 /// Default request body cap (JSON payloads, legacy base64 previews).
 const BODY_LIMIT: usize = 15 * 1024 * 1024;
@@ -105,6 +106,10 @@ fn static_asset(body: &'static str, mime: &'static str) -> Response {
 
 async fn app_js() -> Response {
     static_asset(APP_JS, "text/javascript; charset=utf-8")
+}
+
+async fn timer_js() -> Response {
+    static_asset(TIMER_JS, "text/javascript; charset=utf-8")
 }
 
 async fn style_css() -> Response {
@@ -478,7 +483,7 @@ async fn analyze(State(state): State<Shared>, Json(req): Json<AnalyzeRequest>) -
     let image = image.as_ref().map(|(mime, data)| ai::ImageInput { mime, data_b64: data });
     match ai::generate_with_fallback(&state.http, &chain, image, &req.hint, &req.filename, &req.options).await {
         Ok(meta) => Json(meta).into_response(),
-        Err(e) => err(StatusCode::from_u16(ai::http_status(&e)).unwrap_or(StatusCode::BAD_GATEWAY), e.message),
+        Err(e) => (StatusCode::from_u16(ai::http_status(&e)).unwrap_or(StatusCode::BAD_GATEWAY), Json(ai::error_body(&e))).into_response(),
     }
 }
 
@@ -710,6 +715,7 @@ fn build_app(state: Shared) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/app.js", get(app_js))
+        .route("/timer.js", get(timer_js))
         .route("/style.css", get(style_css))
         .route("/api/health", get(health))
         .route("/api/categories", get(categories))

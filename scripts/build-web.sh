@@ -23,7 +23,7 @@ if command -v wasm-opt >/dev/null; then
   wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int -o "$OUT/pkg/sms_web_bg.wasm" "$OUT/pkg/sms_web_bg.wasm"
 fi
 
-cp web/app.js web/style.css webapp/web-backend.js webapp/_headers "$OUT/"
+cp web/app.js web/timer.js web/style.css webapp/web-backend.js webapp/_headers "$OUT/"
 mkdir -p "$OUT/video"
 cp -r webapp/video/worker.js webapp/video/pkg "$OUT/video/" # prebuilt, see webapp/video/build.sh
 cp assets/icon.png "$OUT/icon.png"
