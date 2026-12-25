@@ -1,6 +1,6 @@
 [package]
 name = "sms_web"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "WebAssembly bindings of the Stock Metadata Studio core for the browser version"
 license = "MIT"
