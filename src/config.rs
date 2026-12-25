@@ -46,6 +46,10 @@ pub struct Config {
     pub preview_px: u32,
     /// Model id → price per 1M tokens.
     pub prices: BTreeMap<String, Price>,
+    /// Which model refresh this file has been through. Field-level default (0) so files from
+    /// v0.5.1 and older are recognised; afterwards the user's own choice is kept.
+    #[serde(default)]
+    pub models_rev: u32,
     // v0.2–v0.4 layout. Read for migration and still written (mirrored from `providers`), so
     // going back to v0.4 keeps the saved keys.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,7 +60,8 @@ pub struct Config {
     pub anthropic: Option<ProviderCfg>,
 }
 
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
+/// Raise when `providers::is_previous_default` gets a new generation of defaults.
+const MODELS_REV: u32 = 1;
 const LEGACY: [&str; 3] = ["gemini", "openai", "anthropic"];
 
 impl Default for Config {
@@ -68,6 +73,7 @@ impl Default for Config {
             concurrency: 3,
             preview_px: 768,
             prices: Default::default(),
+            models_rev: MODELS_REV,
             gemini: None,
             openai: None,
             anthropic: None,
@@ -98,8 +104,14 @@ impl Config {
             cfg.model = cfg.model.trim().to_string();
             cfg.api_key = cfg.api_key.trim().to_string();
             cfg.base_url = cfg.base_url.trim().trim_end_matches('/').to_string();
-            if cfg.model.is_empty() {
+            // An xAI account with a key keeps its price level: grok-4 is billed as grok-4.3 (below).
+            let keep_price = spec.id == "xai" && !cfg.api_key.is_empty();
+            let outdated = self.models_rev < MODELS_REV && !keep_price && providers::is_previous_default(spec.id, &cfg.model);
+            if cfg.model.is_empty() || outdated {
                 cfg.model = spec.default_model.into();
+            }
+            if let Some(new) = providers::successor(spec.id, &cfg.model) {
+                cfg.model = new.into();
             }
             if !spec.custom_base || !providers::valid_base_url(&cfg.base_url) {
                 cfg.base_url.clear();
@@ -108,12 +120,7 @@ impl Config {
         if providers::get(&self.provider).is_none() {
             self.provider = providers::DEFAULT_PROVIDER.into();
         }
-        // Gemini 1.x/2.x were shut down (2.5 Flash/Pro on 2026-12-01): move saved configs forward.
-        if let Some(g) = self.providers.get_mut("gemini")
-            && is_retired_gemini(&g.model)
-        {
-            g.model = DEFAULT_GEMINI_MODEL.into();
-        }
+        self.models_rev = MODELS_REV;
         let mut seen = vec![self.provider.clone()];
         self.fallback.retain(|id| {
             let ok = providers::get(id).is_some() && !seen.contains(id);
@@ -328,11 +335,6 @@ impl Config {
     }
 }
 
-pub fn is_retired_gemini(model: &str) -> bool {
-    let m = model.trim().trim_start_matches("models/");
-    m.starts_with("gemini-1.") || m.starts_with("gemini-2.") || m == "gemini-pro" || m == "gemini-pro-vision"
-}
-
 pub fn mask_key(key: &str) -> String {
     let n = key.chars().count();
     if n == 0 {
@@ -417,10 +419,34 @@ mod tests {
     fn retired_gemini_models_are_migrated() {
         let mut cfg = Config::default();
         cfg.provider_cfg_mut("gemini").model = "gemini-2.5-flash".into();
-        assert_eq!(cfg.normalized().provider_cfg("gemini").model, DEFAULT_GEMINI_MODEL);
+        assert_eq!(cfg.normalized().provider_cfg("gemini").model, "gemini-3.8-flash");
         let mut cfg = Config::default();
         cfg.provider_cfg_mut("gemini").model = "gemini-3.5-flash-lite".into();
         assert_eq!(cfg.normalized().provider_cfg("gemini").model, "gemini-3.5-flash-lite");
+    }
+
+    #[test]
+    fn v051_defaults_move_once_and_later_choices_stay() {
+        let v051 = r#"{"provider":"groq","providers":{
+            "groq":{"api_key":"k","model":"meta-llama/llama-4-scout-17b-16e-instruct"},
+            "anthropic":{"api_key":"k","model":"claude-opus-5-5"},
+            "mistral":{"api_key":"k","model":"mistral-small-latest"},
+            "xai":{"api_key":"k","model":"grok-4"},
+            "ollama":{"api_key":"","model":"qwen2.5vl"}}}"#;
+        let cfg = serde_json::from_str::<Config>(v051).unwrap().normalized();
+        let model = |c: &Config, id: &str| c.provider_cfg(id).model.clone();
+        assert_eq!(model(&cfg, "groq"), "qwen/qwen3.8-27b");
+        assert_eq!(model(&cfg, "anthropic"), "claude-opus-5-6");
+        assert_eq!(model(&cfg, "mistral"), "mistral-small-latest");
+        assert_eq!(model(&cfg, "xai"), "grok-4.3");
+        assert_eq!(model(&cfg, "ollama"), "qwen2.5vl");
+        assert_eq!(cfg.provider_cfg("groq").api_key, "k");
+        // Picking a previous default again after the refresh is respected, also after a restart.
+        let mut cfg = cfg;
+        cfg.provider_cfg_mut("anthropic").model = "claude-opus-5-5".into();
+        let saved = serde_json::to_string(&cfg.normalized()).unwrap();
+        let again = serde_json::from_str::<Config>(&saved).unwrap().normalized();
+        assert_eq!(model(&again, "anthropic"), "claude-opus-5-5");
     }
 
     #[test]
@@ -450,7 +476,8 @@ mod tests {
         assert_eq!(cfg.provider, "anthropic");
         assert_eq!(cfg.provider_cfg("gemini").api_key, "g-key");
         assert_eq!(cfg.provider_cfg("anthropic").model, "claude-haiku-5-5");
-        assert_eq!(cfg.provider_cfg("meta").model, "muse-spark-1.1");
+        assert_eq!(cfg.provider_cfg("openai").model, "gpt-6-luna");
+        assert_eq!(cfg.provider_cfg("meta").model, "muse-spark-1.3");
         assert_eq!(cfg.concurrency, 4);
         let saved: serde_json::Value = serde_json::to_value(&cfg).unwrap();
         assert_eq!(saved["anthropic"]["api_key"], "a-key");

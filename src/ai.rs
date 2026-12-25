@@ -358,7 +358,7 @@ pub struct ModelInfo {
 
 /// True for text/vision chat models; excludes TTS, live, embedding, image-gen, transcribe, etc.
 pub fn is_gemini_text_model(id: &str, methods: &[&str]) -> bool {
-    const EXCLUDE: &[&str] = &["tts", "live", "embedding", "transcribe", "translate", "image", "imagen", "veo", "aqa", "audio", "computer-use", "robotics"];
+    const EXCLUDE: &[&str] = &["tts", "live", "embedding", "transcribe", "translate", "image", "imagen", "veo", "aqa", "audio", "computer-use", "robotics", "omni", "decision"];
     id.starts_with("gemini-")
         && methods.contains(&"generateContent")
         && !EXCLUDE.iter().any(|x| id.split(['-', '.']).any(|part| part == *x) || id.contains(&format!("-{x}")))
@@ -367,6 +367,10 @@ pub fn is_gemini_text_model(id: &str, methods: &[&str]) -> bool {
 /// Model family version for sorting/filtering: "gemini-3.8-flash" → 3.8, "gemini-4-hydrogen" → 4.0.
 pub fn gemini_version(id: &str) -> f32 {
     let rest = id.trim_start_matches("gemini-");
+    // Named without a number; Google released it as the successor of Gemini 4 Hydrogen.
+    if rest == "helium" || rest.starts_with("helium-") {
+        return 4.1;
+    }
     let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
     num.trim_end_matches('.').parse().unwrap_or(0.0)
 }
@@ -409,7 +413,17 @@ pub async fn list_gemini_models(client: &reqwest::Client, base_url: &str, api_ke
     Ok(out)
 }
 
-fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bool) -> Value {
+/// Reasoning models that think at medium/high effort unless told otherwise. Metadata is a simple
+/// task, so ask for low: fewer billed tokens and a faster answer.
+fn wants_low_effort(provider: &str, model: &str) -> bool {
+    match provider {
+        "openai" => model.starts_with("gpt-6"),
+        "mistral" => model.starts_with("mistral-large-4"),
+        _ => false,
+    }
+}
+
+fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bool, low_effort: bool) -> Value {
     let mut content = vec![json!({ "type": "text", "text": prompt })];
     if let Some(img) = &job.image {
         let mut image_url = json!({ "url": format!("data:{};base64,{}", img.mime, img.data_b64) });
@@ -425,6 +439,9 @@ fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bo
     if json_mode {
         body["response_format"] = json!({ "type": "json_object" });
     }
+    if low_effort {
+        body["reasoning_effort"] = json!("low");
+    }
     body
 }
 
@@ -432,6 +449,11 @@ fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bo
 fn rejects_json_mode(err: &AiError) -> bool {
     let m = err.message.to_lowercase();
     err.status == Some(400) && (m.contains("response_format") || m.contains("json_object") || m.contains("json mode") || m.contains("response format"))
+}
+
+/// 400/422 caused by `reasoning_effort` (model without that setting): retried without it.
+fn rejects_effort(err: &AiError) -> bool {
+    matches!(err.status, Some(400 | 422)) && err.message.to_lowercase().contains("reasoning")
 }
 
 /// Message content is a string, or (some OpenAI-compatible servers) an array of text parts.
@@ -449,8 +471,8 @@ fn openai_text(v: &Value) -> Option<String> {
 /// OpenAI Chat Completions — also Meta Muse, OpenRouter, xAI, Mistral, Groq, Ollama, custom.
 async fn call_openai_compat(client: &reqwest::Client, job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str) -> Result<(String, Usage), AiError> {
     let url = format!("{}/chat/completions", job.base_url);
-    let request = |json_mode: bool| {
-        let mut req = client.post(&url).json(&openai_body(job, spec, prompt, json_mode));
+    let request = |json_mode: bool, low_effort: bool| {
+        let mut req = client.post(&url).json(&openai_body(job, spec, prompt, json_mode, low_effort));
         if !job.api_key.is_empty() {
             req = req.bearer_auth(job.api_key);
         }
@@ -460,9 +482,14 @@ async fn call_openai_compat(client: &reqwest::Client, job: &AiJob<'_>, spec: &Pr
         }
         req
     };
-    let v = match send_json(request(spec.json_mode), spec.label).await {
-        Err(e) if spec.json_mode && rejects_json_mode(&e) => send_json(request(false), spec.label).await?,
-        other => other?,
+    // Optional parameters a model turns out not to accept are dropped one at a time.
+    let (mut json_mode, mut low_effort) = (spec.json_mode, wants_low_effort(spec.id, job.model.trim()));
+    let v = loop {
+        match send_json(request(json_mode, low_effort), spec.label).await {
+            Err(e) if low_effort && rejects_effort(&e) => low_effort = false,
+            Err(e) if json_mode && rejects_json_mode(&e) => json_mode = false,
+            other => break other?,
+        }
     };
     if let Some(refusal) = v.pointer("/choices/0/message/refusal").and_then(Value::as_str).filter(|r| !r.is_empty()) {
         return Err(AiError::fatal(format!("{} menolak: {refusal}", spec.label)));
@@ -522,13 +549,39 @@ pub async fn list_models(client: &reqwest::Client, provider: &str, base_url: &st
     match spec.protocol {
         Protocol::Gemini => list_gemini_models(client, base_url, api_key).await,
         Protocol::OpenAi => list_openai_models(client, spec, base_url, api_key).await,
-        Protocol::Anthropic => Err(AiError::fatal("Daftar model Claude sudah tercantum di aplikasi.")),
+        Protocol::Anthropic => list_anthropic_models(client, base_url, api_key).await,
     }
 }
 
 /// Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
+/// Headers every Claude request needs.
+fn anthropic_headers(req: reqwest::RequestBuilder, api_key: &str) -> reqwest::RequestBuilder {
+    let req = req.header("x-api-key", api_key).header("anthropic-version", "2026-10-21");
+    // Anthropic only answers browser requests that opt in (the key is the user's own).
+    if cfg!(target_arch = "wasm32") { req.header("anthropic-dangerous-direct-browser-access", "true") } else { req }
+}
+
+/// Newest first, as the API returns them. Models that report no image input are left out.
+async fn list_anthropic_models(client: &reqwest::Client, base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>, AiError> {
+    if api_key.is_empty() {
+        return Err(AiError::fatal("Isi API key Claude dulu untuk mengambil daftar model."));
+    }
+    let v = send_json(anthropic_headers(client.get(format!("{base_url}/models")).query(&[("limit", "1000")]), api_key), "Claude").await?;
+    Ok(v.get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| m.pointer("/capabilities/image_input/supported").and_then(Value::as_bool) != Some(false))
+        .filter_map(|m| {
+            let id = m.get("id").and_then(Value::as_str)?.to_string();
+            let display_name = m.get("display_name").and_then(Value::as_str).unwrap_or("").to_string();
+            Some(ModelInfo { id, display_name })
+        })
+        .collect())
+}
+
 fn anthropic_supports_fallbacks(model: &str) -> bool {
-    ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"].contains(&model)
+    ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"].contains(&model)
 }
 
 async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
@@ -548,14 +601,7 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
         "output_config": { "effort": "low", "format": { "type": "json_schema", "schema": output_schema() } },
         "messages": [{ "role": "user", "content": content }]
     });
-    let mut req = client
-        .post(format!("{}/messages", job.base_url))
-        .header("x-api-key", job.api_key)
-        .header("anthropic-version", "2026-10-21");
-    // Anthropic only answers browser requests that opt in (the key is the user's own).
-    if cfg!(target_arch = "wasm32") {
-        req = req.header("anthropic-dangerous-direct-browser-access", "true");
-    }
+    let mut req = anthropic_headers(client.post(format!("{}/messages", job.base_url)), job.api_key);
     if anthropic_supports_fallbacks(model) {
         body["fallbacks"] = json!("default");
         req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
@@ -570,6 +616,9 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
             let why = v.pointer("/stop_details/explanation").and_then(Value::as_str).unwrap_or("");
             return Err(AiError::fatal(format!("Claude menolak permintaan. {why}")));
         }
+        // Opus/Sonnet 5.6: billed, but the text does not match the schema. Empty text makes the
+        // caller count the tokens and try again.
+        Some("schema_enforcement_failed") => return Ok((String::new(), usage)),
         Some("max_tokens") => return Err(AiError::new(None, "Claude: output terpotong (max_tokens).")),
         _ => {}
     }
@@ -877,6 +926,9 @@ mod tests {
         assert!(!is_gemini_text_model("gemini-3.8-flash-lite-tts", &gc));
         assert!(!is_gemini_text_model("gemini-4-live", &gc));
         assert!(!is_gemini_text_model("gemini-3.5-transcribe", &gc));
+        assert!(!is_gemini_text_model("gemini-decision-2", &gc));
+        assert!(is_gemini_text_model("gemini-helium", &gc));
+        assert!(gemini_version("gemini-helium") > gemini_version("gemini-4-hydrogen"));
         assert!(!is_gemini_text_model("gemini-embedding-001", &["embedContent"]));
         assert_eq!(gemini_version("gemini-3.8-flash"), 3.8);
         assert_eq!(gemini_version("gemini-4-hydrogen"), 4.0);
@@ -888,14 +940,20 @@ mod tests {
         let o = Options::default();
         let img = ImageInput { mime: "image/jpeg", data_b64: "QUJD" };
         let job = AiJob { provider: "meta", base_url: "https://api.meta.ai/v1", model: " muse-spark-1.1 ", api_key: "k", image: Some(img), hint: "", filename: "", options: &o };
-        let b = openai_body(&job, providers::spec("meta"), "p", true);
+        let b = openai_body(&job, providers::spec("meta"), "p", true, false);
         assert_eq!(b["model"], "muse-spark-1.1");
         assert_eq!(b["response_format"]["type"], "json_object");
         assert_eq!(b["messages"][0]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,QUJD");
         assert!(b["messages"][0]["content"][1]["image_url"].get("detail").is_none());
-        let b = openai_body(&job, providers::spec("openai"), "p", false);
+        let b = openai_body(&job, providers::spec("openai"), "p", false, true);
         assert_eq!(b["messages"][0]["content"][1]["image_url"]["detail"], "low");
         assert!(b.get("response_format").is_none());
+        assert_eq!(b["reasoning_effort"], "low");
+        assert!(wants_low_effort("openai", "gpt-6-luna") && wants_low_effort("mistral", "mistral-large-4"));
+        assert!(!wants_low_effort("openai", "gpt-4o") && !wants_low_effort("mistral", "mistral-small-latest") && !wants_low_effort("custom", "gpt-6-luna"));
+        assert!(anthropic_supports_fallbacks("claude-opus-5-6") && !anthropic_supports_fallbacks("claude-haiku-5-5"));
+        // Mistral Large 4 answers with a reasoning chunk before the text.
+        assert_eq!(openai_text(&json!({"choices":[{"message":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"hm {"}]},{"type":"text","text":"{}"}]}}]})).as_deref(), Some("{}"));
 
         assert_eq!(openai_text(&json!({"choices":[{"message":{"content":"{}"}}]})).as_deref(), Some("{}"));
         assert_eq!(openai_text(&json!({"choices":[{"message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}]})).as_deref(), Some("ab"));

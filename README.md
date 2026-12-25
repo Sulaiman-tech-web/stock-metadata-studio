@@ -16,10 +16,10 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
-Unduh dari folder [`releases/v0.5.1`](releases/v0.5.1):
+Unduh dari folder [`releases/v0.5.2`](releases/v0.5.2):
 
-- **`StockMetadataStudio-Setup-0.5.1.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.5.1.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.5.2.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.5.2.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 
@@ -68,17 +68,17 @@ python3 -m http.server -d dist/web 8080    # buka http://localhost:8080
 | Penyedia | Model default | Key | Catatan |
 |---|---|---|---|
 | Google Gemini | `gemini-3.8-flash` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Ada kuota gratis |
-| OpenAI | `gpt-4.1-mini` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | |
-| Anthropic Claude | `claude-opus-5-5` | [console.anthropic.com](https://console.anthropic.com/settings/keys) | Haiku 5.5 untuk batch murah |
-| **Meta Muse** | `muse-spark-1.1` | [dev.meta.ai](https://dev.meta.ai) | Meta Model API, `https://api.meta.ai/v1`. Public preview (saat rilis untuk developer di AS) |
-| OpenRouter | `openai/gpt-4.1-mini` | [openrouter.ai/keys](https://openrouter.ai/keys) | Daftar model hanya menampilkan yang menerima gambar |
-| xAI Grok | `grok-4` | [console.x.ai](https://console.x.ai) | |
-| Mistral | `mistral-medium-latest` | [console.mistral.ai](https://console.mistral.ai/api-keys) | |
-| Groq | `meta-llama/llama-4-scout-17b-16e-instruct` | [console.groq.com/keys](https://console.groq.com/keys) | Sangat cepat |
-| Ollama (lokal) | `qwen2.5vl` | tidak perlu | `ollama pull qwen2.5vl`, endpoint bisa diubah |
+| OpenAI | `gpt-6-luna` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | GPT-4o/4.1 dimatikan 14 Jan 2027 |
+| Anthropic Claude | `claude-opus-5-6` | [console.anthropic.com](https://console.anthropic.com/settings/keys) | Haiku 5.5 untuk batch murah |
+| **Meta Muse** | `muse-spark-1.3` | [dev.meta.ai](https://dev.meta.ai) | Meta Model API, `https://api.meta.ai/v1`. `muse-ember-1.1` untuk batch murah. Ketersediaan berbeda per negara |
+| OpenRouter | `openai/gpt-6-luna` | [openrouter.ai/keys](https://openrouter.ai/keys) | Daftar model hanya menampilkan yang menerima gambar |
+| xAI Grok | `grok-4.7` | [console.x.ai](https://console.x.ai) | `grok-4.3` lebih murah |
+| Mistral | `mistral-large-4` | [console.mistral.ai](https://console.mistral.ai/api-keys) | `mistral-small-latest` untuk batch murah |
+| Groq | `qwen/qwen3.8-27b` | [console.groq.com/keys](https://console.groq.com/keys) | Sangat cepat |
+| Ollama (lokal) | `qwen3-vl` | tidak perlu | `ollama pull qwen3-vl`, endpoint bisa diubah |
 | Endpoint kustom | — | opsional | Endpoint OpenAI Chat Completions apa pun |
 
-Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbaru dari API** di Pengaturan AI untuk melihat model yang aktif di akun Anda, lalu **Tes koneksi**. Pilih model yang menerima **input gambar**. Bila endpoint menolak mode JSON (`response_format`), aplikasi otomatis mengulang tanpa mode itu.
+Daftar model diverifikasi Desember 2026. Saat pertama kali dibuka, v0.5.2 memindahkan default lama dan model yang sudah atau segera dimatikan penyedia ke penggantinya; model lain yang Anda pilih sendiri tidak diubah (Ollama juga tidak). Untuk rilis yang lebih baru, tekan **↻ Ambil daftar terbaru dari API** di Pengaturan AI untuk melihat model yang aktif di akun Anda, lalu **Tes koneksi**. Pilih model yang menerima **input gambar**. Bila endpoint menolak mode JSON (`response_format`), aplikasi otomatis mengulang tanpa mode itu.
 
 ## Alur kerja
 
@@ -130,8 +130,8 @@ Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbar
 
 - Mode AI mengirim pratinjau JPEG (768 px *hemat* atau 1024 px *detail*, atur di Pengaturan) + prompt ke penyedia yang Anda pilih. Biaya ditagih oleh penyedia itu ke akun Anda.
 - Token dihitung dari respons API (termasuk percobaan ulang), per aset dan total di bilah atas. Harga per model Anda isi sendiri karena harga penyedia sering berubah; estimasi biaya batch memakai rata-rata token aset yang sudah selesai.
-- Model Gemini yang tersedia: `gemini-4-hydrogen` (terbaru), `gemini-4-carbon`/`gemini-4-neon` (penalaran berat), `gemini-3.8-flash` (**default**), `gemini-3.6-flash`, `gemini-3.5-flash-lite` (paling murah). Tombol **↻ Ambil daftar terbaru dari API** di Pengaturan AI menampilkan semua model ≥ 3.5 yang aktif di akun Anda, termasuk rilis setelah aplikasi ini dibuat. Gemini 1.x/2.x sudah dihentikan Google; config lama yang memakainya otomatis dipindah ke default.
-- Untuk batch ratusan file, pakai model murah: `gemini-3.5-flash-lite`, `gpt-4.1-mini`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-5` (paling akurat, lebih mahal).
+- Model Gemini yang tersedia: `gemini-helium` (terbaru), `gemini-4-carbon`/`gemini-4-neon` (penalaran berat), `gemini-3.8-flash` (**default**), `gemini-3.6-flash`, `gemini-3.5-flash-lite` (paling murah). Tombol **↻ Ambil daftar terbaru dari API** di Pengaturan AI menampilkan semua model ≥ 3.5 yang aktif di akun Anda, termasuk rilis setelah aplikasi ini dibuat. Gemini 1.x/2.x sudah dihentikan Google; config lama yang memakainya otomatis dipindah ke default.
+- Untuk batch ratusan file, pakai model murah: `gemini-3.5-flash-lite`, `gpt-6-luna`, `muse-ember-1.1`, atau `claude-haiku-5-5`. Default Claude adalah `claude-opus-5-6` (paling akurat, lebih mahal).
 - API key disimpan di file config lokal (Windows: `%APPDATA%\StockMetadataStudio\`; macOS/Linux: folder kerja, izin 0600) dan tidak pernah dikirim balik ke browser. **Jangan bagikan file ini.**
 - Alternatif lewat environment variable: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `META_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `SMS_CUSTOM_API_KEY`.
 - Server hanya menerima koneksi dari `127.0.0.1`/`localhost` dan menolak request dari situs lain (proteksi DNS rebinding/CSRF).
@@ -153,7 +153,7 @@ Model default penyedia baru hanyalah titik awal: tekan **↻ Ambil daftar terbar
 ## Pengembangan
 
 ```bash
-cargo test --workspace           # 75 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
+cargo test --workspace           # 77 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)
