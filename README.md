@@ -16,7 +16,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
-Unduh dari halaman Releases / folder `dist`:
+Unduh dari folder [`releases/v0.5.1`](releases/v0.5.1):
 
 - **`StockMetadataStudio-Setup-0.5.1.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
 - **`StockMetadataStudio-Portable-0.5.1.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
