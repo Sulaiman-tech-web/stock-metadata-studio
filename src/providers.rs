@@ -86,7 +86,7 @@ pub const PROVIDERS: &[ProviderSpec] = &[
     },
     ProviderSpec {
         image_detail: true,
-        ..openai_compat("openai", "OpenAI", "https://api.openai.com/v1", "SMS_OPENAI_BASE_URL", &["OPENAI_API_KEY"], "gpt-4.1-mini")
+        ..openai_compat("openai", "OpenAI", "https://api.openai.com/v1", "SMS_OPENAI_BASE_URL", &["OPENAI_API_KEY"], "gpt-6-luna")
     },
     ProviderSpec {
         id: "anthropic",
@@ -95,23 +95,23 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         base_url: "https://api.anthropic.com/v1",
         base_env: "SMS_ANTHROPIC_BASE_URL",
         key_env: &["ANTHROPIC_API_KEY"],
-        default_model: "claude-opus-5-5",
+        default_model: "claude-opus-5-6",
         key_required: true,
         custom_base: false,
         json_mode: true,
         image_detail: false,
-        list_models: false,
+        list_models: true,
     },
     // Meta Model API (dev.meta.ai): OpenAI-compatible Chat Completions. Public preview.
-    openai_compat("meta", "Meta Muse", "https://api.meta.ai/v1", "SMS_META_BASE_URL", &["META_API_KEY", "MUSE_API_KEY"], "muse-spark-1.1"),
-    openai_compat("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "SMS_OPENROUTER_BASE_URL", &["OPENROUTER_API_KEY"], "openai/gpt-4.1-mini"),
-    openai_compat("xai", "xAI Grok", "https://api.x.ai/v1", "SMS_XAI_BASE_URL", &["XAI_API_KEY"], "grok-4"),
-    openai_compat("mistral", "Mistral", "https://api.mistral.ai/v1", "SMS_MISTRAL_BASE_URL", &["MISTRAL_API_KEY"], "mistral-medium-latest"),
-    openai_compat("groq", "Groq", "https://api.groq.com/openai/v1", "SMS_GROQ_BASE_URL", &["GROQ_API_KEY"], "meta-llama/llama-4-scout-17b-16e-instruct"),
+    openai_compat("meta", "Meta Muse", "https://api.meta.ai/v1", "SMS_META_BASE_URL", &["META_API_KEY", "MUSE_API_KEY"], "muse-spark-1.3"),
+    openai_compat("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "SMS_OPENROUTER_BASE_URL", &["OPENROUTER_API_KEY"], "openai/gpt-6-luna"),
+    openai_compat("xai", "xAI Grok", "https://api.x.ai/v1", "SMS_XAI_BASE_URL", &["XAI_API_KEY"], "grok-4.7"),
+    openai_compat("mistral", "Mistral", "https://api.mistral.ai/v1", "SMS_MISTRAL_BASE_URL", &["MISTRAL_API_KEY"], "mistral-large-4"),
+    openai_compat("groq", "Groq", "https://api.groq.com/openai/v1", "SMS_GROQ_BASE_URL", &["GROQ_API_KEY"], "qwen/qwen3.8-27b"),
     ProviderSpec {
         key_required: false,
         custom_base: true,
-        ..openai_compat("ollama", "Ollama (lokal)", "http://localhost:11434/v1", "SMS_OLLAMA_BASE_URL", &[], "qwen2.5vl")
+        ..openai_compat("ollama", "Ollama (lokal)", "http://localhost:11434/v1", "SMS_OLLAMA_BASE_URL", &[], "qwen3-vl")
     },
     ProviderSpec {
         key_required: false,
@@ -151,6 +151,57 @@ pub fn resolve_base_url(spec: &ProviderSpec, saved: &str) -> String {
     url.trim_end_matches('/').to_string()
 }
 
+/// Defaults of v0.5.1 and older, moved once to today's default (see `Config::models_rev`).
+/// Ollama is left out: a new default there means a download of several GB.
+pub fn is_previous_default(id: &str, model: &str) -> bool {
+    matches!(
+        (id, model),
+        ("openai", "gpt-4.1-mini")
+            | ("anthropic", "claude-opus-5-5")
+            | ("meta", "muse-spark-1.1")
+            | ("openrouter", "openai/gpt-4.1-mini")
+            | ("xai", "grok-4")
+            | ("mistral", "mistral-medium-latest")
+            | ("groq", "meta-llama/llama-4-scout-17b-16e-instruct")
+    )
+}
+
+/// Replacement for a model its provider has shut down or is about to (checked December 2026
+/// against each provider's deprecation page). Models that still work are never replaced here.
+pub fn successor(id: &str, model: &str) -> Option<&'static str> {
+    let m = model.trim();
+    Some(match id {
+        "gemini" => {
+            let g = m.trim_start_matches("models/");
+            if g.starts_with("gemini-1.") || g.starts_with("gemini-2.") || g == "gemini-pro" || g == "gemini-pro-vision" {
+                "gemini-3.8-flash"
+            } else {
+                return None;
+            }
+        }
+        // gpt-4o and gpt-4.1 stop on 2027-01-14; the others stopped in October/December 2026.
+        "openai" => match m {
+            "gpt-4o" | "gpt-4o-mini" | "gpt-4.1" | "gpt-4.1-mini" | "gpt-4.1-nano" | "gpt-4-turbo" | "gpt-5-nano" => "gpt-6-luna",
+            "gpt-5-mini" => "gpt-6.1-terra",
+            "gpt-5" => "gpt-6.2-sol",
+            _ => return None,
+        },
+        "openrouter" => match m {
+            "openai/gpt-4o" | "openai/gpt-4o-mini" | "openai/gpt-4.1" | "openai/gpt-4.1-mini" => "openai/gpt-6-luna",
+            _ => return None,
+        },
+        "meta" => match m {
+            "muse-spark-1.3-contributor" => "muse-spark-1.3",
+            "muse-spark-1.2-contributor" => "muse-spark-1.2",
+            _ => return None,
+        },
+        // xAI already answers grok-4 with grok-4.3, at grok-4.3 prices.
+        "xai" if m == "grok-4" => "grok-4.3",
+        "groq" if m.starts_with("meta-llama/llama-4-") || m == "qwen/qwen3.6-27b" => "qwen/qwen3.8-27b",
+        _ => return None,
+    })
+}
+
 /// Model ids go into a JSON body (or, for Gemini, a URL path segment).
 pub fn valid_model(spec: &ProviderSpec, model: &str) -> bool {
     let m = model.trim();
@@ -160,7 +211,7 @@ pub fn valid_model(spec: &ProviderSpec, model: &str) -> bool {
     match spec.protocol {
         // Path segment: no separators or query characters.
         Protocol::Gemini => !m.contains(['/', '?', '#', '%']),
-        // OpenRouter/Groq ids contain '/', e.g. "meta-llama/llama-4-scout-17b-16e-instruct".
+        // OpenRouter/Groq ids contain '/', e.g. "qwen/qwen3.8-27b".
         _ => true,
     }
 }
@@ -198,8 +249,22 @@ mod tests {
     }
 
     #[test]
+    fn replacements_are_never_retired_themselves() {
+        for p in PROVIDERS {
+            assert_eq!(successor(p.id, p.default_model), None, "{}", p.id);
+            assert!(!is_previous_default(p.id, p.default_model), "{}", p.id);
+        }
+        assert_eq!(successor("openai", "gpt-4o"), Some("gpt-6-luna"));
+        assert_eq!(successor("groq", "meta-llama/llama-4-maverick-17b-128e-instruct"), Some("qwen/qwen3.8-27b"));
+        assert_eq!(successor("gemini", "models/gemini-2.5-flash"), Some("gemini-3.8-flash"));
+        // Still served, or the user's own server: left alone.
+        assert_eq!(successor("anthropic", "claude-opus-5-5"), None);
+        assert_eq!(successor("custom", "gpt-4o"), None);
+    }
+
+    #[test]
     fn model_rules() {
-        assert!(valid_model(spec("groq"), "meta-llama/llama-4-scout-17b-16e-instruct"));
+        assert!(valid_model(spec("groq"), "qwen/qwen3.8-27b"));
         assert!(!valid_model(spec("gemini"), "models/../x"));
         assert!(!valid_model(spec("meta"), "muse spark"));
         assert!(!valid_model(spec("meta"), ""));

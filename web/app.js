@@ -11,35 +11,58 @@ const LEGACY_ITEMS = 'sms.v2.items', LEGACY_OPTS = 'sms.v2.options';
 const PREVIEW_PX = 1024;
 const VECTOR_EXT = ['eps', 'ai'], VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v'], IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'tif', 'tiff'];
 const PROVIDERS = {
-  // Gemini 3.5 → terbaru (diverifikasi Des 2026). Model 1.x/2.x sudah dihentikan Google.
-  gemini: { label: 'Gemini', link: 'https://aistudio.google.com/apikey', hint: 'Untuk ratusan file: 3.8 Flash (seimbang) atau 3.5 Flash-Lite (paling murah).',
+  // ID model diverifikasi 25 Des 2026 dari dokumentasi resmi penyedia. Rilis setelah itu: tombol "Ambil daftar terbaru".
+  gemini: { label: 'Gemini', link: 'https://aistudio.google.com/apikey', hint: 'Untuk ratusan file: 3.8 Flash (seimbang) atau 3.5 Flash-Lite (paling murah). Helium paling baru, harganya 2× 3.8 Flash.',
     models: [
-      { id: 'gemini-4-hydrogen', note: 'Terbaru · default umum Gemini 4', group: 'Gemini 4' },
-      { id: 'gemini-4-carbon', note: 'Penalaran berat (lebih mahal)', group: 'Gemini 4' },
-      { id: 'gemini-4-neon', note: 'Penalaran berat (lebih mahal)', group: 'Gemini 4' },
-      { id: 'gemini-4-argon', note: 'Deprecated → dialihkan ke 4 Carbon mulai 15 Des 2026', group: 'Gemini 4' },
-      { id: 'gemini-3.8-flash', note: 'Rekomendasi · GA · seimbang cepat/akurat', group: 'Gemini 3.x' },
-      { id: 'gemini-3.5-flash-lite', note: 'GA · paling murah, untuk batch besar', group: 'Gemini 3.x' },
-      { id: 'gemini-3.6-flash', note: 'Generasi sebelumnya · masih aktif', group: 'Gemini 3.x' },
-      { id: 'gemini-3.7-flash', note: 'Deprecated → dialihkan ke 3.8 Flash', group: 'Gemini 3.x' },
-      { id: 'gemini-3.5-flash', note: 'Deprecated → dialihkan ke 3.6 Flash', group: 'Gemini 3.x' },
+      { id: 'gemini-helium', note: 'Terbaru (18 Des 2026) · penerus 4 Hydrogen', group: 'Terbaru' },
+      { id: 'gemini-3.8-flash', note: 'Rekomendasi · seimbang cepat/akurat', group: 'Untuk batch' },
+      { id: 'gemini-3.5-flash-lite', note: 'Paling murah, untuk batch besar', group: 'Untuk batch' },
+      { id: 'gemini-4-carbon', note: 'Penalaran berat · tier berbayar', group: 'Gemini 4' },
+      { id: 'gemini-4-neon', note: 'Penalaran berat, lebih cepat · tier berbayar', group: 'Gemini 4' },
+      { id: 'gemini-4-hydrogen', note: 'Digantikan Helium', group: 'Gemini 4' },
+      { id: 'gemini-3.6-flash', note: 'Generasi sebelumnya', group: 'Generasi sebelumnya' },
     ] },
-  openai: { label: 'OpenAI', models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o'], link: 'https://platform.openai.com/api-keys', hint: 'Model *-mini cukup untuk metadata.' },
-  anthropic: { label: 'Claude', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], link: 'https://console.anthropic.com/settings/keys', hint: 'Opus 5.5 paling akurat; Haiku 5.5 jauh lebih murah untuk batch besar.' },
-  // Penyedia OpenAI-compatible. Daftar di bawah hanya titik awal: tekan "Ambil daftar terbaru"
-  // untuk model yang benar-benar aktif di akun Anda. Pilih model yang menerima input gambar.
-  meta: { label: 'Meta Muse', sub: 'Muse Spark · vision', link: 'https://dev.meta.ai', models: [{ id: 'muse-spark-1.1', note: 'Muse Spark · multimodal (public preview)', group: 'Muse' }],
-    hint: 'Meta Model API (public preview, saat rilis hanya untuk developer di AS). Cek ID model terbaru dengan tombol daftar.' },
-  openrouter: { label: 'OpenRouter', sub: 'Ratusan model, 1 key', link: 'https://openrouter.ai/keys', models: ['openai/gpt-4.1-mini'],
+  openai: { label: 'OpenAI', link: 'https://platform.openai.com/api-keys', hint: 'GPT-6 Luna paling murah dan cukup untuk metadata. GPT-4o/4.1 dimatikan OpenAI 14 Jan 2027.',
+    models: [
+      { id: 'gpt-6-luna', note: 'Rekomendasi · paling murah, untuk batch', group: 'GPT-6' },
+      { id: 'gpt-6.1-terra', note: 'Menengah', group: 'GPT-6' },
+      { id: 'gpt-6.2-sol', note: 'Lebih akurat', group: 'GPT-6' },
+      { id: 'gpt-6.3-astra', note: 'Paling cerdas · paling mahal', group: 'GPT-6' },
+    ] },
+  anthropic: { label: 'Claude', link: 'https://console.anthropic.com/settings/keys', hint: 'Opus 5.6 akurat; Haiku 5.5 sekitar 40× lebih murah per token untuk batch besar.',
+    models: [
+      { id: 'claude-opus-5-6', note: 'Terbaru · akurat', group: 'Terbaru' },
+      { id: 'claude-sonnet-5-6', note: 'Terbaru · seimbang', group: 'Terbaru' },
+      { id: 'claude-haiku-5-5', note: 'Paling murah, untuk batch besar', group: 'Terbaru' },
+      { id: 'claude-fable-5-2', note: 'Paling cerdas · paling mahal', group: 'Terbaru' },
+      { id: 'claude-opus-5-5', note: 'Generasi sebelumnya', group: 'Generasi sebelumnya' },
+      { id: 'claude-sonnet-5-5', note: 'Generasi sebelumnya', group: 'Generasi sebelumnya' },
+    ] },
+  // Penyedia OpenAI-compatible. Pilih model yang menerima input gambar.
+  meta: { label: 'Meta Muse', sub: 'Muse Spark · Ember · Wonder', link: 'https://dev.meta.ai', hint: 'Ember 1.1 paling murah untuk batch besar. Ketersediaan Meta Model API berbeda per negara.',
+    models: [
+      { id: 'muse-spark-1.3', note: 'Terbaru · seimbang', group: 'Muse' },
+      { id: 'muse-ember-1.1', note: 'Paling murah, untuk batch besar', group: 'Muse' },
+      { id: 'muse-wonder-1.0', note: 'Paling cerdas · paling mahal', group: 'Muse' },
+    ] },
+  openrouter: { label: 'OpenRouter', sub: 'Ratusan model, 1 key', link: 'https://openrouter.ai/keys', models: ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'google/gemini-helium'],
     hint: 'Satu key untuk banyak penyedia. Daftar dari API hanya menampilkan model yang menerima gambar.' },
-  xai: { label: 'xAI Grok', sub: 'Grok vision', link: 'https://console.x.ai', models: ['grok-4'], hint: 'Pilih model Grok yang mendukung input gambar.' },
-  mistral: { label: 'Mistral', sub: 'Medium / Small vision', link: 'https://console.mistral.ai/api-keys', models: ['mistral-medium-latest', 'mistral-small-latest'], hint: 'Mistral Medium/Small terbaru menerima gambar; Small lebih murah.' },
-  groq: { label: 'Groq', sub: 'Llama 4 · sangat cepat', link: 'https://console.groq.com/keys', models: ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'], hint: 'Inferensi sangat cepat; ada kuota gratis dengan rate limit ketat.' },
-  ollama: { label: 'Ollama', sub: 'Lokal · gratis', link: 'https://ollama.com/search?c=vision', models: ['qwen2.5vl', 'gemma3', 'llama3.2-vision'],
-    hint: 'Berjalan di komputer Anda, tanpa key dan tanpa biaya. Jalankan dulu: ollama pull qwen2.5vl' },
+  xai: { label: 'xAI Grok', sub: 'Grok 4.7 vision', link: 'https://console.x.ai', hint: 'Grok 4.3 lebih murah untuk batch besar.',
+    models: [{ id: 'grok-4.7', note: 'Terbaru', group: 'Grok' }, { id: 'grok-4.3', note: 'Lebih murah, untuk batch besar', group: 'Grok' }] },
+  mistral: { label: 'Mistral', sub: 'Large 4 / Small 4 vision', link: 'https://console.mistral.ai/api-keys', hint: 'Small 4 paling murah untuk batch besar. Medium 3.5 dihentikan Mistral 30 Apr 2027.',
+    models: [{ id: 'mistral-large-4', note: 'Terbaru · paling akurat', group: 'Mistral' }, { id: 'mistral-small-latest', note: 'Small 4 · paling murah', group: 'Mistral' }] },
+  groq: { label: 'Groq', sub: 'Qwen 3.8 · sangat cepat', link: 'https://console.groq.com/keys', hint: 'Inferensi sangat cepat; kuota gratisnya punya rate limit ketat. Llama 4 sudah dimatikan Groq.',
+    models: [{ id: 'qwen/qwen3.8-27b', note: 'Rekomendasi · vision', group: 'Groq' }, { id: 'meta-models/muse-spark-open', note: 'Muse Spark Open · vision', group: 'Groq' }] },
+  ollama: { label: 'Ollama', sub: 'Lokal · gratis', link: 'https://ollama.com/search?c=vision', hint: 'Berjalan di komputer Anda, tanpa key dan tanpa biaya. Unduh modelnya dulu, mis.: ollama pull qwen3-vl',
+    models: [
+      { id: 'qwen3-vl', note: 'Rekomendasi · ±6 GB', group: 'Vision' },
+      { id: 'gemma4', note: 'Google Gemma 4', group: 'Vision' },
+      { id: 'qwen3.5', note: 'Qwen 3.5 multimodal', group: 'Vision' },
+      { id: 'qwen2.5vl', note: 'Generasi sebelumnya', group: 'Vision' },
+    ] },
   custom: { label: 'Kustom', sub: 'LM Studio, vLLM, dll.', link: '', models: [], hint: 'Endpoint apa pun yang kompatibel dengan OpenAI Chat Completions (mis. LM Studio http://localhost:1234/v1).' },
 };
-const SUBS = { gemini: 'Ada kuota gratis', openai: 'GPT vision', anthropic: 'Opus · Sonnet · Haiku' };
+const SUBS = { gemini: 'Ada kuota gratis', openai: 'GPT-6 vision', anthropic: 'Opus · Sonnet · Haiku' };
 const provLabel = (p) => PROVIDERS[p]?.label || settings?.providers?.[p]?.label || p;
 const PRESET_KEYS = ['language', 'assetType', 'style', 'background', 'keywordTarget', 'titleMax', 'extraKeywords', 'hintTemplate', 'aiGenerated', 'aiModel'];
 const EXTRA_FORMATS = [{ id: 'generic', label: 'Semua kolom (Excel)' }, { id: 'custom', label: 'Template kustom…' }];
