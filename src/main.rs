@@ -302,11 +302,19 @@ where
 }
 
 async fn asset_thumb(State(state): State<Shared>, UrlPath(uid): UrlPath<String>) -> Response {
+    asset_jpeg(state, uid, library::Cache::thumb).await
+}
+
+async fn asset_preview(State(state): State<Shared>, UrlPath(uid): UrlPath<String>) -> Response {
+    asset_jpeg(state, uid, library::Cache::preview).await
+}
+
+async fn asset_jpeg(state: Shared, uid: String, read: fn(&library::Cache, &str) -> Result<Vec<u8>, String>) -> Response {
     if let Err(e) = ensure_preview(&state, &uid).await {
         return err(StatusCode::NOT_FOUND, e);
     }
     let cache = state.cache.clone();
-    match blocking(move || cache.thumb(&uid)).await {
+    match blocking(move || read(&cache, &uid)).await {
         Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-cache")], bytes).into_response(),
         Ok(Err(e)) => err(StatusCode::NOT_FOUND, e),
         Err(r) => r,
@@ -729,7 +737,7 @@ fn build_app(state: Shared) -> Router {
         .route("/api/assets/ensure", post(assets_ensure))
         .route("/api/assets/{uid}/thumb", get(asset_thumb))
         .route("/api/assets/{uid}/raw", get(asset_raw))
-        .route("/api/assets/{uid}/preview", post(asset_preview_upload))
+        .route("/api/assets/{uid}/preview", get(asset_preview).post(asset_preview_upload))
         .route("/api/assets/{uid}/source", post(asset_source_upload).layer(DefaultBodyLimit::max(library::MAX_SOURCE_BYTES)))
         .route("/api/assets/{uid}/video", post(asset_video_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/analyze", post(analyze))

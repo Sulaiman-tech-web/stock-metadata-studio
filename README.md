@@ -1,4 +1,4 @@
-# Stock Metadata Studio v0.5
+# Stock Metadata Studio v0.6
 
 Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengirimnya ke portal lewat **CSV upload massal** atau **metadata yang ditulis langsung ke file** (IPTC/XMP).
 
@@ -6,6 +6,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **Mode Folder:** buka folder aset, lalu app membaca file langsung dari disk. EPS/AI otomatis dipasangkan dengan JPG pratinjau bernama sama. Metadata yang sudah ada di file bisa dipakai ulang tanpa memanggil AI.
 - **Tulis ke file:** judul, deskripsi, dan keyword ditulis sebagai IPTC + XMP ke JPG/PNG asli. Data gambar, EXIF, hak cipta, dan profil warna tidak diubah; hasilnya diverifikasi dulu sebelum file diganti.
 - **Cek kualitas per platform:** skor 0–100 per aset (batas judul/keyword, merek dagang, keyword spam, bentuk tunggal/jamak ganda, kata judul yang belum ada di keyword) ditambah deteksi **judul kembar, keyword ≥80% sama, dan gambar yang sangat mirip** (risiko ditolak sebagai *similar content*).
+- **⚡ Tinjau cepat:** tinjau aset satu per satu dari keyboard dengan gambar besar, yang paling berisiko dulu; `Enter` setujui, `R` ulangi AI, `E` edit.
 - **Batch besar & hemat:** ribuan aset tersimpan di disk (bukan localStorage), pratinjau tidak hilang saat app ditutup, gambar ke AI 768 px (token gambar Gemini ~4× lebih sedikit dibanding 1024 px), **token nyata dari respons API** + estimasi biaya, dan paralel otomatis turun saat kena rate limit.
 - **Edit massal & preset:** tambah/hapus keyword, set kategori atau petunjuk untuk aset yang sedang tampil; simpan pengaturan per niche sebagai preset.
 - **10 penyedia AI Vision** dengan API key Anda sendiri: Google Gemini, OpenAI, Anthropic Claude, **Meta Muse (Muse Spark)**, OpenRouter, xAI Grok, Mistral, Groq, **Ollama (lokal, gratis)**, dan endpoint kustom OpenAI-compatible (LM Studio, vLLM). Atau **Mode Lokal** (offline, gratis, tidak melihat gambar).
@@ -16,10 +17,10 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
-Unduh dari folder [`releases/v0.5.2`](releases/v0.5.2):
+Unduh dari folder [`releases/v0.6.0`](releases/v0.6.0):
 
-- **`StockMetadataStudio-Setup-0.5.2.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.5.2.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.6.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.6.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 
@@ -92,7 +93,10 @@ Daftar model diverifikasi Desember 2026. Saat pertama kali dibuka, v0.5.2 memind
    - **Teks:** satu deskripsi per baris.
 3. Atur bahasa, jumlah keyword, keyword wajib, dan petunjuk default (misalnya lokasi). Simpan sebagai **preset** bila sering dipakai.
 4. Tekan **Generate metadata**. Panel kiri menampilkan perkiraan token/biaya. Proses berjalan paralel. Saat kena limit per menit, antrean menunggu sesuai waktu dari penyedia lalu lanjut sendiri; aset tidak ditandai gagal. Bila kuota harian atau saldo habis, proses berhenti dan sisanya tetap di antrean.
-5. Pilih **platform tujuan** di panel kanan. Skor kualitas per aset muncul di antrean; filter **Perlu dicek** menampilkan aset dengan skor < 80. Perbaiki lewat editor atau **Edit massal**.
+5. Pilih **platform tujuan** di panel kanan. Skor kualitas per aset muncul di antrean. Filter **Perlu dicek** menampilkan aset yang belum disetujui dengan skor < 80, atau yang gambarnya tidak dilihat AI dengan jelas.
+   - **⚡ Tinjau cepat** menampilkan aset itu satu per satu dengan gambar besar, yang paling berisiko dulu: `Enter` setujui, `R` minta AI mengulang (hasilnya kembali ke akhir daftar), `E` edit judul, `K` tambah keyword, `→` lewati, `←` kembali, `U` batalkan.
+   - Persetujuan tersimpan. Aset muncul lagi bila dibuat ulang, atau bila ada error baru (mis. setelah ganti platform). Skor hanya memeriksa aturan platform, jadi cocokkan judul dengan gambarnya.
+   - Untuk banyak aset sekaligus, pakai **Edit massal**.
 6. Kirim ke portal:
    - **↓ Unduh CSV** untuk platform yang dipilih, atau
    - **✎ Tulis ke file** (Mode Folder, JPG/PNG): upload file langsung; Adobe Stock, Shutterstock, iStock, dan Dreamstime membaca judul & keyword dari file. EPS/AI/SVG/video tetap memakai CSV.

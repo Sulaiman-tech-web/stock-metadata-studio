@@ -499,6 +499,8 @@ async function boot() {
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   window.SMS_WEB = {
     thumbUrl: (uid) => thumbUrls.get(uid) || null,
+    /** Object URL of the full preview (≤1024 px); the caller revokes it. */
+    previewUrl: async (uid) => { const rec = await idbGet('previews', uid); return rec ? URL.createObjectURL(rec.preview) : null; },
     rawFile,
     videoFrame,
     keepFile: (uid, file) => sessionFiles.set(uid, file),

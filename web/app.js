@@ -456,7 +456,7 @@ async function processItem(item) {
       meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : WEB ? ' atau pakai aplikasi desktop dengan Ghostscript agar file vektor dirender penuh' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
     }
     addUsage(item, meta);
-    item.meta = meta; item.status = 'done';
+    item.meta = meta; item.status = 'done'; item.reviewed = null;
     quickQc(item);
   } catch (e) {
     error = e;
@@ -467,6 +467,8 @@ async function processItem(item) {
     }
   }
   renderQueueItem(item); updateCounts(); if (item.uid === selected) renderEditor(); persist();
+  if (outcome !== 'rate') reviewReturn(item.uid);
+  if (review.on && reviewItem() === item) renderReview(); // rewritten by a batch while on screen
   return { outcome, error };
 }
 function noPreviewReason(item) {
@@ -476,7 +478,8 @@ function noPreviewReason(item) {
   if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
   return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
 }
-async function run(targets) {
+/** `wanted` lets a caller take an asset back before its turn comes. */
+async function run(targets, wanted = () => true) {
   if (running) return;
   if (!targets.length) return notify('Tidak ada aset yang perlu diproses. Tambahkan aset atau pilih "Ulangi yang tampil".', 'info');
   if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].usable) { openSettings(); return notify('Lengkapi API key / endpoint dulu, atau pilih mesin Lokal.', 'error'); }
@@ -489,6 +492,7 @@ async function run(targets) {
     while (queue.length && !stopRequested) {
       const item = await nextItem(pace, queue, () => `${finished}/${total} selesai`);
       if (!item) break;
+      if (!wanted(item)) { pace.active--; finished++; continue; }
       const { outcome, error } = await processItem(item);
       pace.active--;
       if (outcome === 'rate') {
@@ -509,8 +513,11 @@ async function run(targets) {
   else if (errs.length) notify(`${finished - errs.length}/${total} berhasil. ${errs.length} gagal — contoh: ${errs[0].error}`, 'error');
   else if (stopRequested) notify(`Dihentikan. ${finished}/${total} diproses.`, 'info');
   else notify(`${total} aset selesai.${pace.limited ? ` Sempat menunggu limit penyedia ${pace.limited}×.` : ''} Mengecek kualitas…`);
-  if (!stopRequested && items.some(i => i.meta)) fullQc(true);
+  const again = !stopRequested && review.waiting.size;
+  if (!again && !stopRequested && items.some(i => i.meta)) fullQc(true);
   persist();
+  if (stopRequested) [...review.waiting].forEach(reviewReturn); // not redone: hand them back as they were
+  else reviewPump();
 }
 
 // Pace of a batch. A provider's per-minute limit pauses the whole queue, then requests are spaced
@@ -623,7 +630,7 @@ function quickQc(item, delay = 0) {
     try {
       const r = await api('/api/quality', { platform, items: [qcPayload(item)], skip_duplicates: true });
       applyQc(item, r.results[0], platform, true);
-      renderQueueItem(item); if (item.uid === selected) renderQc(); updateCounts(); persist();
+      renderQueueItem(item); if (item.uid === selected) { renderQc(); renderReviewQc(); } updateCounts(); persist();
     } catch (e) { console.warn(e); }
   }, delay));
 }
@@ -636,8 +643,8 @@ async function fullQc(silent = false) {
     const r = await api('/api/quality', { platform, items: withMeta.map(qcPayload) });
     const byUid = new Map(r.results.map(x => [x.uid, x]));
     for (const it of withMeta) { const res = byUid.get(it.uid); if (res) applyQc(it, res, platform, false); }
-    renderQueue(); renderQc(); updateCounts(); persist();
-    const bad = withMeta.filter(i => i.qc.score < 80).length;
+    renderQueue(); renderQc(); renderReviewQc(); updateCounts(); persist();
+    const bad = withMeta.filter(needsReview).length;
     const dupNote = withMeta.length > 5000 ? ' (cek duplikat dilewati: > 5000 aset)' : r.duplicate_pairs ? ` · ${r.duplicate_pairs} pasangan mirip/kembar` : '';
     notify(`Kualitas ${currentPlatform().label}: rata-rata ${r.average}/100 · ${bad} aset perlu dicek${dupNote}.`, bad ? 'info' : 'success');
   } catch (e) { notify(e.message, 'error'); }
@@ -676,7 +683,8 @@ function visibleItems() {
     if (f === 'error' && i.status !== 'error') return false;
     if (f === 'done' && i.status !== 'done') return false;
     if (f === 'folder' && i.source !== 'folder') return false;
-    if (f === 'attention' && !(i.meta && i.qc && i.qc.score < 80)) return false;
+    if (f === 'attention' && !needsReview(i)) return false;
+    if (f === 'approved' && !isApproved(i)) return false;
     if (q && !`${i.filename} ${i.meta?.title || ''} ${i.hint || ''}`.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -686,7 +694,7 @@ function queueRow(item) {
   const sub = item.status === 'error' ? item.error : item.meta?.title || item.hint || item.previewError || (item.files?.length > 1 ? item.files.join(' + ') : (item.hasPreview ? 'Siap dianalisis' : 'Tanpa pratinjau'));
   return el('div', { class: `qi${item.uid === selected ? ' sel' : ''}`, 'data-uid': item.uid, onclick: () => select(item.uid) },
     thumbEl(item), el('div', {}, el('div', { class: 'name', text: item.filename || '(tanpa nama file)', title: item.path || item.filename }), el('div', { class: 'sub', text: sub, title: sub })),
-    scoreBadge(item), el('span', { class: `badge ${cls}`, text: label }));
+    scoreBadge(item), el('span', { class: `badge ${cls}`, text: isApproved(item) ? '✓ Disetujui' : label }));
 }
 function renderQueueItem(item) { const old = $(`.qi[data-uid="${item.uid}"]`); if (old) old.replaceWith(queueRow(item)); }
 function appendQueueRow(item) { $('#queue').append(queueRow(item)); }
@@ -699,7 +707,9 @@ function renderQueue() {
 function updateCounts() {
   updateRunLabel();
   $('#qCount').textContent = items.length; $('#qDone').textContent = items.filter(i => i.status === 'done').length; $('#qErr').textContent = items.filter(i => i.status === 'error').length;
-  $('#qWarn').textContent = items.filter(i => i.meta && i.qc && i.qc.score < 80).length;
+  const need = items.filter(needsReview).length;
+  $('#qWarn').textContent = need; $('#reviewOpen').textContent = need ? `⚡ Tinjau cepat (${need})` : '⚡ Tinjau cepat';
+  $('#reviewOpen').disabled = !items.some(reviewable);
   $('#embedBtn').disabled = !items.some(canWriteFile);
 }
 
@@ -743,9 +753,10 @@ function updateCounters() {
   const kc = $('#edKwCount'), n = m.keywords.length; kc.textContent = `${n} / ${p.keywords_max}`; kc.className = `count${n > p.keywords_max ? ' bad' : n < 15 ? ' warn' : ''}`;
 }
 let dragFrom = null;
-function renderChips() {
+/** The editor's keyword box, and the review screen's while that is open. */
+function renderChips() { renderChipBox($('#chips')); if (review.on) renderChipBox($('#rvChips')); updateCounters(); }
+function renderChipBox(box) {
   const item = current(); const kws = item?.meta?.keywords || [];
-  const box = $('#chips');
   const chips = kws.map((k, i) => {
     const c = el('span', { class: `chip${i < 10 ? ' top' : ''}`, draggable: 'true', title: 'Drag untuk mengubah urutan' }, el('small', { text: i + 1 }), document.createTextNode(k),
       el('button', { type: 'button', 'aria-label': `Hapus ${k}`, text: '×', onclick: () => { item.meta.keywords.splice(i, 1); changed(); renderChips(); } }));
@@ -758,20 +769,19 @@ function renderChips() {
   });
   const input = el('input', { type: 'text', placeholder: kws.length ? 'tambah keyword…' : 'ketik keyword lalu Enter (pisahkan dengan koma)', 'aria-label': 'Tambah keyword' });
   input.addEventListener('keydown', (e) => {
-    if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); addKeywords(input.value); }
-    else if (e.key === 'Backspace' && !input.value && kws.length) { kws.pop(); changed(); renderChips(); }
+    if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); addKeywords(input.value, box); }
+    else if (e.key === 'Backspace' && !input.value && kws.length) { kws.pop(); changed(); box.dataset.focus = '1'; renderChips(); }
   });
-  input.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/[,;\n]/.test(t)) { e.preventDefault(); addKeywords(t); } });
+  input.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/[,;\n]/.test(t)) { e.preventDefault(); addKeywords(t, box); } });
   box.replaceChildren(...chips, input);
   if (box.dataset.focus === '1') { input.focus(); box.dataset.focus = ''; }
-  updateCounters();
 }
 const splitKeywords = (text) => text.split(/[,;\n]/).map(s => s.trim().toLowerCase()).filter(Boolean);
-function addKeywords(text) {
+function addKeywords(text, box) {
   const item = current(); const m = ensureMeta(item);
   const seen = new Set(m.keywords.map(k => k.toLowerCase()));
   for (const k of splitKeywords(text)) if (!seen.has(k)) { m.keywords.push(k); seen.add(k); }
-  $('#chips').dataset.focus = '1'; changed(); renderChips();
+  box.dataset.focus = '1'; changed(); renderChips();
 }
 function changed() {
   const item = current();
@@ -849,9 +859,154 @@ async function embedFiles() {
   finally { b.disabled = false; renderEditor(); }
 }
 
+// ------------------------------------------------------------------ quick review
+// Walks through finished assets, riskiest first, from the keyboard. The score only knows the
+// platform's rules, so assets the AI could not see properly are included whatever their score.
+const review = { on: false, scope: 'need', list: [], pos: 0, undo: [], waiting: new Set(), approved: 0, url: null, shown: '' };
+const reviewable = (i) => !!i.meta && i.status !== 'working';
+const blindAi = (i) => /^(AI hanya membaca|AI melihat thumbnail|AI used text only)/.test(i.meta?.warnings?.[0] || '');
+const errorCodes = (i) => (i.qc?.issues || []).filter(x => x.level === 'error').map(x => `${i.qc.platform}/${x.code}`);
+/** Approval covers the errors seen at that moment; a new one (edit, other platform) reopens the asset. */
+const isApproved = (i) => !!i.reviewed && !!i.meta && errorCodes(i).every(c => i.reviewed.codes.includes(c));
+const needsReview = (i) => reviewable(i) && !isApproved(i) && (blindAi(i) || (!!i.qc && i.qc.score < 80));
+const inScope = (i, scope) => scope === 'need' ? needsReview(i) : reviewable(i) && !isApproved(i);
+const reviewItem = () => items.find(i => i.uid === review.list[review.pos]);
+
+function openReview() {
+  if (!items.some(reviewable)) return notify('Belum ada hasil untuk ditinjau. Generate metadata dulu.', 'info');
+  Object.assign(review, { on: true, undo: [], approved: 0, scope: items.some(needsReview) ? 'need' : 'all' });
+  openModal('#reviewModal'); buildReview(); $('#rvCard').focus();
+}
+function buildReview() {
+  const score = (i) => (i.qc?.score ?? 100) - (blindAi(i) ? 1000 : 0);
+  review.list = items.filter(i => inScope(i, review.scope) && !review.waiting.has(i.uid)).sort((a, b) => score(a) - score(b)).map(i => i.uid);
+  review.pos = 0; renderReview();
+}
+function reviewClosed() {
+  review.on = false; showReviewImage(null);
+  renderQueue(); renderEditor(); $(`.qi[data-uid="${selected}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+async function showReviewImage(item) {
+  const img = $('#rvImg'), key = item?.hasPreview ? `${item.uid}:${item.thumbV || 0}` : '';
+  if (key && key === review.shown) return;
+  review.shown = key;
+  if (review.url) { URL.revokeObjectURL(review.url); review.url = null; }
+  img.classList.toggle('hidden', !key); $('#rvNoImg').classList.toggle('hidden', !!key || !item);
+  img.removeAttribute('src');
+  if (!key) return;
+  if (!WEB) { img.src = `/api/assets/${item.uid}/preview?v=${item.thumbV || 0}`; return; }
+  const url = await WEB.previewUrl(item.uid).catch(() => null);
+  if (review.shown !== key) { if (url) URL.revokeObjectURL(url); return; } // moved on meanwhile
+  review.url = url; img.src = url || thumbUrl(item) || '';
+}
+function renderReview() {
+  if (!review.on) return;
+  while (review.pos < review.list.length && !reviewItem()) review.list.splice(review.pos, 1); // asset was removed
+  const item = reviewItem(), need = items.filter(needsReview).length, rest = items.filter(i => inScope(i, 'all')).length;
+  $('#rvScope').replaceChildren(el('option', { value: 'need', text: `Perlu dicek (${need})` }), el('option', { value: 'all', text: `Semua yang belum disetujui (${rest})` }));
+  $('#rvScope').value = review.scope;
+  const wait = review.waiting.size ? ` · ${review.waiting.size} sedang diulang AI` : '';
+  $('#rvPos').textContent = `${item ? `${review.pos + 1} dari ${review.list.length} · ` : ''}${review.approved} disetujui${wait}`;
+  $('#rvBody').classList.toggle('hidden', !item); $('#rvDone').classList.toggle('hidden', !!item);
+  $('#rvUndo').disabled = !review.undo.length; $('#rvPrev').disabled = !review.pos;
+  showReviewImage(item);
+  if (!item) {
+    $('#rvDoneText').textContent = review.waiting.size ? `Menunggu ${review.waiting.size} aset yang sedang diulang AI. Hasilnya muncul di sini begitu selesai.`
+      : rest ? `Tidak ada lagi di daftar ini. ${rest} aset lain belum disetujui; isinya belum dicocokkan dengan gambarnya.` : 'Semua aset sudah disetujui. Tutup layar ini, lalu unduh CSV atau tulis ke file.';
+    $('#rvRest').classList.toggle('hidden', !rest || !!review.waiting.size); $('#rvCard').focus();
+    return;
+  }
+  selected = item.uid;
+  $('#rvName').textContent = item.filename || '(tanpa nama file)'; $('#rvNoImg').textContent = `${(extOf(item.filename) || 'teks').toUpperCase()} · tanpa pratinjau`;
+  $('#rvTitle').value = item.meta.title; $('#rvDesc').value = item.meta.description || ''; $('#rvCat').value = String(item.meta.category_id || 8);
+  const warns = [...(item.status === 'error' ? [`Gagal diulang: ${item.error}`] : []), ...(item.meta.warnings || [])];
+  $('#rvWarns').replaceChildren(...warns.map(w => el('p', { text: '⚠ ' + w })));
+  renderChipBox($('#rvChips')); renderReviewQc();
+}
+function renderReviewQc() {
+  const item = review.on && reviewItem(); if (!item?.meta) return;
+  const p = currentPlatform(), fresh = item.qc?.platform === p.id;
+  if (!fresh) quickQc(item);
+  const all = fresh ? [...item.qc.issues, ...(item.qc.duplicates || [])] : [];
+  $('#rvScore').replaceWith(Object.assign(scoreBadge(item), { id: 'rvScore' }));
+  $('#rvQc').replaceChildren(...(all.length ? all.map(x => el('p', { class: x.level, text: (x.level === 'error' ? '✕ ' : '⚠ ') + x.message }))
+    : [el('div', { class: 'qc-empty', text: fresh ? `✓ Lolos aturan ${p.label}.` : 'Mengecek…' })]));
+}
+function reviewGo(d) { review.pos = Math.max(0, Math.min(review.list.length, review.pos + d)); renderReview(); $('#rvCard').focus(); }
+const snapshot = (item) => JSON.parse(JSON.stringify({ meta: item.meta, qc: item.qc || null, reviewed: item.reviewed || null, status: item.status, error: item.error || '' }));
+/** The asset on screen, unless a batch is rewriting it right now. */
+function reviewTarget() {
+  const item = reviewItem();
+  if (item?.status === 'working') { notify('AI sedang mengerjakan aset ini. Tunggu hasilnya dulu.', 'info', '#rvNotice'); return null; }
+  return item;
+}
+function reviewApprove() {
+  const item = reviewTarget(); if (!item) return;
+  review.undo.push({ uid: item.uid, kind: 'approve', before: snapshot(item) });
+  item.reviewed = { at: Date.now(), codes: errorCodes(item) };
+  if (item.status !== 'done') { item.status = 'done'; item.error = ''; }
+  review.approved++; review.list.splice(review.pos, 1);
+  if (review.pos >= review.list.length) review.pos = 0; // skipped ones are still at the start
+  updateCounts(); persist(); renderReview(); $('#rvCard').focus();
+}
+function reviewRedo() {
+  const item = reviewTarget(); if (!item) return;
+  if (opts.engine === 'ai' && !settings.providers[settings.provider].usable) { closeModals(); openSettings(); return notify('Lengkapi API key / endpoint dulu, atau pilih mesin Lokal.', 'error'); }
+  review.undo.push({ uid: item.uid, kind: 'redo', before: snapshot(item) });
+  review.waiting.add(item.uid); review.list.splice(review.pos, 1);
+  if (review.pos >= review.list.length) review.pos = 0;
+  renderReview(); $('#rvCard').focus(); reviewPump();
+}
+/** Sends the assets marked with R. While a batch runs they wait for it to finish. */
+function reviewPump() {
+  if (running) return;
+  const batch = [...review.waiting].map(id => items.find(i => i.uid === id)).filter(Boolean);
+  review.waiting = new Set(batch.map(i => i.uid));
+  if (batch.length) run(batch, i => review.waiting.has(i.uid)); // U may still take one back
+}
+/** A redone asset (or one whose redo failed or was stopped) goes back to the end of the list. */
+function reviewReturn(id) {
+  if (!review.waiting.delete(id) || !review.on) return;
+  if (!review.list.includes(id)) review.list.push(id);
+  if (reviewItem()?.uid === id || review.pos >= review.list.length - 1) return renderReview();
+  const wait = review.waiting.size ? ` · ${review.waiting.size} sedang diulang AI` : '';
+  $('#rvPos').textContent = `${review.pos + 1} dari ${review.list.length} · ${review.approved} disetujui${wait}`; // leaves a field being edited alone
+}
+function reviewUndo() {
+  const last = review.undo.at(-1), item = last && items.find(i => i.uid === last.uid);
+  if (!last) return;
+  if (item?.status === 'working') return notify('AI masih mengerjakan aset ini. Tunggu sampai selesai, lalu batalkan lagi.', 'info', '#rvNotice');
+  review.undo.pop(); if (!item) return renderReview();
+  review.waiting.delete(item.uid); Object.assign(item, last.before);
+  if (last.kind === 'approve') review.approved--;
+  review.list = review.list.filter(id => id !== item.uid); review.pos = Math.min(review.pos, review.list.length); review.list.splice(review.pos, 0, item.uid);
+  updateCounts(); persist(); renderReview(); $('#rvCard').focus();
+}
+function reviewKey(e) {
+  const field = e.target.closest?.('input,textarea,select');
+  if (e.key === 'Escape') { e.preventDefault(); if (field) $('#rvCard').focus(); else closeModals(); return; }
+  if (field) { if (e.key === 'Enter' && e.target.id === 'rvTitle') { e.preventDefault(); $('#rvCard').focus(); } return; }
+  // A held key must not approve a row of assets; a focused button keeps its own Enter.
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.key === 'Enter' && e.target.closest?.('button'))) return;
+  const act = { Enter: reviewApprove, r: reviewRedo, u: reviewUndo, ArrowRight: () => reviewGo(1), ArrowLeft: () => reviewGo(-1),
+    e: () => { const t = $('#rvTitle'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, k: () => $('#rvChips input').focus() }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!act || (!reviewItem() && !['u', 'U', 'ArrowLeft'].includes(e.key))) return;
+  e.preventDefault(); $('#rvNotice').className = 'notice'; act();
+}
+function wireReview() {
+  $('#reviewOpen').addEventListener('click', openReview);
+  $('#rvApprove').addEventListener('click', reviewApprove); $('#rvRedo').addEventListener('click', reviewRedo); $('#rvUndo').addEventListener('click', reviewUndo);
+  $('#rvPrev').addEventListener('click', () => reviewGo(-1)); $('#rvNext').addEventListener('click', () => reviewGo(1));
+  $('#rvScope').addEventListener('change', e => { review.scope = e.target.value; buildReview(); $('#rvCard').focus(); });
+  $('#rvRest').addEventListener('click', () => { review.scope = 'all'; buildReview(); $('#rvCard').focus(); });
+  const edit = (id, fn) => $(id).addEventListener('input', e => { const it = reviewItem(); if (it) { fn(it.meta, e.target.value); changed(); } });
+  edit('#rvTitle', (m, v) => m.title = v); edit('#rvDesc', (m, v) => m.description = v); edit('#rvCat', (m, v) => m.category_id = +v);
+  $('#rvImg').addEventListener('error', () => { if ($('#rvImg').getAttribute('src')) { $('#rvImg').classList.add('hidden'); $('#rvNoImg').classList.remove('hidden'); } });
+}
+
 // ------------------------------------------------------------------ bulk edit & presets
 function openModal(id) { $(id).classList.add('on'); }
-function closeModals() { $$('.modal.on').forEach(m => m.classList.remove('on')); }
+function closeModals() { $$('.modal.on').forEach(m => m.classList.remove('on')); if (review.on) reviewClosed(); }
 function openBulk() {
   const vis = visibleItems();
   if (!vis.length) return notify('Tidak ada aset yang tampil.', 'info');
@@ -1122,6 +1277,7 @@ function wire() {
   $('#prevBtn').addEventListener('click', () => nav(-1));
   $('#nextBtn').addEventListener('click', () => nav(1));
   document.addEventListener('keydown', e => {
+    if (review.on) return reviewKey(e);
     if (e.key === 'Escape') closeModals();
     if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); nav(e.key === 'ArrowDown' ? 1 : -1); }
   });
@@ -1133,6 +1289,7 @@ function wire() {
   // modals
   $$('[data-close]').forEach(b => b.addEventListener('click', closeModals));
   $$('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
+  wireReview();
   $('#bulkOpen').addEventListener('click', openBulk); $('#bulkApply').addEventListener('click', applyBulk);
   $('#customEdit').addEventListener('click', () => { $('#customCols').value = opts.customColumns; $('#customDelim').value = opts.customDelim; $('#customBom').checked = !!opts.customBom; openModal('#customModal'); });
   $('#customSave').addEventListener('click', () => { opts.customColumns = $('#customCols').value; opts.customDelim = $('#customDelim').value; opts.customBom = $('#customBom').checked; persist(); closeModals(); notify(`Template kustom disimpan (${parseCustomColumns().length} kolom).`); });
@@ -1183,6 +1340,7 @@ async function init() {
   }
   const catOptions = () => categories.map(c => el('option', { value: String(c.id), text: `${c.id} · ${c.en}` }));
   $('#edCategory').replaceChildren(...catOptions());
+  $('#rvCat').replaceChildren(...catOptions());
   $('#bulkCategory').replaceChildren(el('option', { value: '', text: '— tidak diubah —' }), ...catOptions());
   $('#pickFolder').classList.toggle('hidden', !health.folder_picker);
   if (WEB) WEB.adaptUi(health);
