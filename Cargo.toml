@@ -1,6 +1,6 @@
 [package]
 name = "stock_metadata_studio"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 description = "Local metadata studio for microstock contributors: AI vision (bring your own key) + offline rule engine"
 license = "MIT"
@@ -33,6 +33,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync",
 http-body-util = "0.1"
 # Range-capable file serving (video previews in folder mode).
 tower-http = { version = "0.6", features = ["fs"] }
+# Checksum of downloaded updates.
+sha2 = "0.10"
 tower = { version = "0.5", features = ["util"] }
 
 # Web version: timers for retry backoff in the browser.

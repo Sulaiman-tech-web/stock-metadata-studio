@@ -1,4 +1,4 @@
-# Stock Metadata Studio v0.8
+# Stock Metadata Studio v0.9
 
 Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengirimnya ke portal lewat **CSV upload massal** atau **metadata yang ditulis langsung ke file** (IPTC/XMP).
 
@@ -7,6 +7,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **Tulis ke file:** judul, deskripsi, dan keyword ditulis sebagai IPTC + XMP ke JPG/PNG asli. Data gambar, EXIF, hak cipta, dan profil warna tidak diubah; hasilnya diverifikasi dulu sebelum file diganti.
 - **Cek kualitas per platform:** skor 0–100 per aset (batas judul/keyword, merek dagang, keyword spam, bentuk tunggal/jamak ganda, kata judul yang belum ada di keyword) ditambah deteksi **judul kembar, keyword ≥80% sama, dan gambar yang sangat mirip** (risiko ditolak sebagai *similar content*).
 - **📈 Belajar dari aset terlaris:** muat laporan penjualan (CSV) dari portal mana pun. AI meniru gaya judul yang laku dan mendahulukan keyword yang laku, hanya bila cocok dengan gambarnya. Kolom dikenali otomatis dan bisa diatur manual; laporan tanpa keyword bisa dilengkapi dengan CSV metadata lama. Hanya untuk mesin AI dan aset yang punya pratinjau.
+- **⟳ Pembaruan otomatis:** aplikasi memberi tahu saat ada versi baru. Satu klik untuk mengunduh, memasang tanpa uninstall, lalu terbuka lagi dengan pekerjaan dan pengaturan yang sama.
 - **🌙 Mode batch (±50% lebih murah):** kirim ratusan aset sekaligus ke Batch API Gemini, OpenAI, atau Claude. Hasil datang belakangan (paling lama 24 jam), dan aplikasi boleh ditutup. Hasil diambil otomatis saat aplikasi terbuka. Penyedia cadangan tidak dipakai di mode ini.
 - **⚡ Tinjau cepat:** tinjau aset satu per satu dari keyboard dengan gambar besar, yang paling berisiko dulu; `Enter` setujui, `R` ulangi AI, `E` edit.
 - **Batch besar & hemat:** ribuan aset tersimpan di disk (bukan localStorage), pratinjau tidak hilang saat app ditutup, gambar ke AI 768 px (token gambar Gemini ~4× lebih sedikit dibanding 1024 px), **token nyata dari respons API** + estimasi biaya, dan paralel otomatis turun saat kena rate limit.
@@ -19,14 +20,16 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
-Unduh dari folder [`releases/v0.8.0`](releases/v0.8.0):
+Unduh dari folder [`releases/v0.9.0`](releases/v0.9.0):
 
-- **`StockMetadataStudio-Setup-0.8.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.8.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.9.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.9.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 
 Kebutuhan: Windows 10/11 64-bit dengan **Microsoft Edge WebView2 Runtime** (sudah bawaan di Windows 11 dan sebagian besar Windows 10). Jika belum ada, installer menawarkan link unduhannya; versi portable akan membuka aplikasi di browser sebagai cadangan.
+
+**Pembaruan.** Mulai v0.9.0, aplikasi yang dipasang lewat installer memperbarui dirinya sendiri. Saat dibuka (dan tiap 6 jam) aplikasi membaca `update.json` di situs GitHub Pages proyek ini; tidak ada data Anda yang dikirim. Installer diunduh, dicek SHA-256-nya, lalu dipasang. Bila gagal, versi lama tetap dipakai. Dari v0.8.0 atau lebih lama, jalankan installer baru sekali saja; versi lama tidak perlu di-uninstall. Versi portable hanya memberi tahu dan membuka halaman unduhan.
 
 Lokasi data:
 | Data | Lokasi |
@@ -39,6 +42,9 @@ Lokasi data:
 Mode browser lama tetap ada: `StockMetadataStudio.exe --browser` (membuka `http://127.0.0.1:3000` di browser default).
 
 > Windows SmartScreen bisa memperingatkan karena EXE tidak ditandatangani (code signing berbayar). Pilih **More info → Run anyway**, atau build sendiri dari source.
+
+### Merilis versi baru
+Naikkan versi di `Cargo.toml`, `webapp/wasm/Cargo.toml`, `assets/app.rc` dan `web/index.html`, jalankan `scripts/build-windows.sh`, lalu simpan installer, ZIP, `SHA256SUMS` dan `notes.txt` (satu perubahan per baris) di `releases/v<versi>/`. Setelah masuk ke `main`, situs menerbitkan `update.json` dan semua aplikasi terpasang menawarkannya.
 
 ### Dari source (Windows/macOS/Linux)
 Butuh Rust stable (https://rust-lang.org/tools/install/).
@@ -159,7 +165,7 @@ Daftar model diverifikasi Desember 2026. Saat pertama kali dibuka, v0.5.2 memind
 ## Pengembangan
 
 ```bash
-cargo test --workspace           # 77 unit test: FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
+cargo test --workspace           # unit test: cek pembaruan, batch, FFmpeg (HEVC), Ghostscript, thumbnail EPS/AI, registry penyedia, migrasi config, fallback, sanitizer, mesin lokal, parser AI, CSV, kualitas, IPTC/XMP, folder, cache
 cargo build --release            # binary native
 cargo build --release --target x86_64-pc-windows-gnu   # .exe Windows dari Linux (butuh mingw-w64)
 scripts/build-windows.sh         # exe + installer NSIS + ZIP portable ke dist/ (butuh mingw-w64 & nsis)

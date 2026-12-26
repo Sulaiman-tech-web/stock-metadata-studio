@@ -1,0 +1,1 @@
+Cek pembaruan otomatis: versi baru dipasang tanpa uninstall

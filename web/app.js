@@ -74,7 +74,7 @@ let sales = []; // imported reports: {name, kind: 'sales' | 'catalog', assets: [
 let selected = null;
 let categories = [], platforms = [];
 let settings = null, health = null;
-let running = false, stopRequested = false;
+let running = false, stopRequested = false, embedding = false;
 let opts = {
   engine: 'ai', language: 'en', assetType: 'auto', style: 'none', background: 'none', keywordTarget: 45, titleMax: 70, extraKeywords: '', hintTemplate: '',
   aiGenerated: false, aiModel: '', exportFormat: 'adobe', vecteezyLicense: 'pro', queueFilter: 'all',
@@ -290,7 +290,9 @@ function newItem(fields) {
   return { uid: uid(), filename: '', files: [], kind: 'photo', hint: '', hasPreview: false, dhash: '', orientation: 'none', status: 'pending', error: '',
     meta: null, releases: '', prompt: '', usage: {}, qc: null, source: 'drop', thumbV: 0, ...fields };
 }
-async function addFiles(fileList) {
+let adding = 0;
+async function addFiles(fileList) { adding++; try { await importFiles(fileList); } finally { adding--; } }
+async function importFiles(fileList) {
   const files = [...fileList].filter(f => f.size > 0);
   if (!files.length) return;
   const groups = new Map();
@@ -854,7 +856,7 @@ async function embedFiles() {
   if (noMeta) msg += `\n${noMeta} aset belum punya metadata dan dilewati.`;
   if (errs) msg += `\n⚠ ${errs} aset punya error kualitas.`;
   if (!confirm(msg)) return;
-  const b = $('#embedBtn'); b.disabled = true;
+  const b = $('#embedBtn'); b.disabled = true; embedding = true;
   let written = 0, skipped = 0; const failed = [];
   try {
     for (let k = 0; k < ready.length; k += 20) {
@@ -873,7 +875,7 @@ async function embedFiles() {
     const tail = failed.length ? ` ${failed.length} gagal — ${failed[0]}` : '';
     notify(`✓ ${written} file diberi metadata.${zipCount ? ` ${zipCount} file yang diseret diunduh sebagai ZIP.` : ''}${skipped ? ` ${skipped} dilewati.` : ''}${tail}`, failed.length ? 'error' : 'success');
   } catch (e) { notify(e.message, 'error'); }
-  finally { b.disabled = false; renderEditor(); }
+  finally { b.disabled = false; embedding = false; renderEditor(); }
 }
 
 // ------------------------------------------------------------------ batch jobs
@@ -960,6 +962,71 @@ function renderBatches() {
       el('span', { class: 'meta-line', text: ` dikirim ${new Date(job.at).toLocaleString('id', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${job.cancelling ? 'membatalkan…' : job.done ? `${job.done} diproses` : 'menunggu penyedia'}` }),
       ...(job.note ? [el('p', { class: 'hint', text: `⚠ Belum bisa dicek: ${job.note}` })] : [])),
     el('span', {}, el('button', { class: 'linkbtn', type: 'button', disabled: checking ? '' : null, text: checking ? 'Mengecek…' : 'Cek sekarang', onclick: checkBatches }), ...(job.cancelling ? [] : [document.createTextNode(' · '), el('button', { class: 'linkbtn', type: 'button', text: 'Batalkan', onclick: () => cancelBatch(job) })])))));
+}
+
+// ------------------------------------------------------------------ updates
+const RELEASES_URL = 'https://github.com/Sulaiman-tech-web/stock-metadata-studio/tree/main/releases/v';
+let update = null, updating = false, updateLater = '';
+/** @param go label of the main button, '' for none. @param later whether the bar can be closed. */
+function updateBar(title, text, go = '', later = 'Nanti', kind = '') {
+  $('#updateBar').className = `update-bar ${kind}`; $('#updateTitle').textContent = title; $('#updateText').textContent = text;
+  $('#updateGo').textContent = go; $('#updateGo').classList.toggle('hidden', !go);
+  $('#updateLater').textContent = later; $('#updateLater').classList.toggle('hidden', !later);
+}
+const hideUpdateBar = () => $('#updateBar').classList.add('hidden');
+async function checkUpdate(manual = false) {
+  if (updating) return;
+  let u;
+  if (manual) updateBar('Mengecek pembaruan…', '', '', '');
+  try { u = await api('/api/update'); } catch (e) { u = { error: e.message }; }
+  if (updating) return;
+  if (u.newer) {
+    update = u;
+    if (!manual && !u.result && updateLater === u.release.version) return;
+    const failed = u.result === 'failed' ? 'Pembaruan tadi belum berhasil dan versi lama tetap dipakai. Coba lagi. ' : '';
+    const news = u.release.notes.join(' · ');
+    const how = u.web ? 'Muat ulang' : u.can_install ? 'Perbarui sekarang' : 'Unduh versi baru';
+    return updateBar(`Versi ${u.release.version} tersedia (sekarang ${u.current})`, `${failed}${news}${news ? '. ' : ''}${u.can_install ? 'Tanpa uninstall. Pekerjaan dan pengaturan tetap tersimpan.' : ''}`, how);
+  }
+  if (u.result === 'updated') updateBar(`Berhasil diperbarui ke versi ${u.current}`, u.release?.version === u.current ? u.release.notes.join(' · ') : '', '', 'Tutup');
+  else if (u.result === 'failed') updateBar('Pembaruan belum berhasil', 'Versi lama tetap dipakai. Klik "Cek pembaruan" untuk mencoba lagi.', '', 'Tutup', 'error');
+  else if (manual) updateBar(u.error ? 'Pembaruan belum bisa dicek' : `Anda sudah memakai versi terbaru (${u.current})`, u.error || '', '', 'Tutup', u.error ? 'error' : '');
+}
+/** Everything typed so far is on disk, or an error is thrown. */
+async function saveNow() {
+  for (let k = 0; k < 50 && (saving || dirty); k++) { clearTimeout(saveTimer); if (saving) await sleep(100); else { await flush(); if (dirty) break; } }
+  if (saving || dirty) throw new Error('Pekerjaan belum bisa disimpan, jadi pembaruan ditunda.');
+}
+const updateBusy = () => running || embedding || preparing || adding > 0;
+async function runUpdate() {
+  if (updating || !update) return;
+  const { release } = update;
+  if (!update.web && !update.can_install) { window.open(RELEASES_URL + release.version, '_blank', 'noopener'); return; }
+  const title = `Versi ${release.version}`, wait = () => updateBar(`${title} siap dipasang`, 'Masih ada proses yang berjalan. Tunggu sampai selesai, lalu klik lagi.', 'Pasang sekarang');
+  if (update.web && updateBusy()) return wait();
+  updating = true; let poll = null;
+  try {
+    if (!update.web) {
+      const show = (done) => updateBar(`Mengunduh versi ${release.version}…`, `${Math.min(100, Math.floor(done / release.size * 100))}% dari ${(release.size / 1048576).toFixed(1)} MB. Anda bisa tetap bekerja.`, '', '');
+      show(0); poll = setInterval(() => api('/api/update/progress').then(p => { if (poll) show(p.done); }).catch(() => {}), 500);
+      await api('/api/update', { install: false });
+      clearInterval(poll); poll = null;
+      if (updateBusy()) { updating = false; return wait(); } // never cut off work in progress
+    }
+    updateBar(`Memasang versi ${release.version}…`, update.web ? 'Halaman dimuat ulang sebentar lagi.' : 'Aplikasi menutup, lalu terbuka lagi sendiri dalam beberapa detik. Jangan matikan komputer.', '', '');
+    await saveNow();
+    await api('/api/update', { install: true });
+    if (update.web) location.reload();
+  } catch (e) {
+    clearInterval(poll); poll = null; updating = false;
+    updateBar('Pembaruan belum berhasil', e.message, 'Coba lagi', 'Nanti', 'error');
+  }
+}
+function wireUpdates() {
+  $('#updateCheck').addEventListener('click', () => { window.scrollTo({ top: 0 }); checkUpdate(true); });
+  $('#updateGo').addEventListener('click', runUpdate);
+  $('#updateLater').addEventListener('click', () => { updateLater = update?.release.version || ''; hideUpdateBar(); });
+  checkUpdate(); setInterval(checkUpdate, 6 * 3600 * 1000);
 }
 
 // ------------------------------------------------------------------ quick review
@@ -1469,6 +1536,7 @@ function wire() {
   $$('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
   wireReview(); wireSales();
   $('#batchBtn').addEventListener('click', submitBatch);
+  wireUpdates();
   $('#bulkOpen').addEventListener('click', openBulk); $('#bulkApply').addEventListener('click', applyBulk);
   $('#customEdit').addEventListener('click', () => { $('#customCols').value = opts.customColumns; $('#customDelim').value = opts.customDelim; $('#customBom').checked = !!opts.customBom; openModal('#customModal'); });
   $('#customSave').addEventListener('click', () => { opts.customColumns = $('#customCols').value; opts.customDelim = $('#customDelim').value; opts.customBom = $('#customBom').checked; persist(); closeModals(); notify(`Template kustom disimpan (${parseCustomColumns().length} kolom).`); });

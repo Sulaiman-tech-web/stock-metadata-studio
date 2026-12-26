@@ -17,6 +17,7 @@
       <button class="btn" id="openSettings" type="button">⚙ Pengaturan AI</button>
     </div>
   </header>
+  <div class="update-bar hidden" id="updateBar" role="status" aria-live="polite"><div><b id="updateTitle"></b><span id="updateText"></span></div><div class="update-actions"><button class="btn primary" id="updateGo" type="button"></button><button class="btn ghost" id="updateLater" type="button">Nanti</button></div></div>
 
   <section class="workspace">
     <!-- LEFT: input + queue -->
@@ -158,7 +159,7 @@
     </article>
   </section>
 
-  <footer class="footer"><div>Stock Metadata Studio v0.8.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
+  <footer class="footer"><div>Stock Metadata Studio v0.9.0 · <button class="linkbtn" id="updateCheck" type="button">Cek pembaruan</button> · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
     <div style="text-align:right">Bukan alat persetujuan resmi platform. Selalu tinjau sebelum submit.<br/><a href="https://helpx.adobe.com/stock/contributor/help/csv-upload.html" target="_blank" rel="noreferrer">Panduan CSV Adobe Stock ↗</a></div></footer>
 </div>
 

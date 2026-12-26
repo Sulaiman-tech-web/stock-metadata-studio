@@ -7,6 +7,7 @@ mod external;
 mod ffmpeg;
 mod ghostscript;
 mod library;
+mod update;
 
 // The shared core (also compiled to WebAssembly for the web version). Re-exported at the crate
 // root so the desktop-only modules can keep using `crate::models`, `crate::embed`, ...
@@ -52,6 +53,10 @@ struct AppState {
     workspace_lock: Mutex<()>,
     registry: RwLock<library::Registry>,
     cache: Arc<library::Cache>,
+    /// Release found by the last check; held while its installer downloads.
+    update: Mutex<Option<update::Release>>,
+    /// How the installer reopened the app: "updated", "failed" or "" (reported once).
+    update_result: std::sync::Mutex<&'static str>,
 }
 
 type Shared = Arc<AppState>;
@@ -85,6 +90,67 @@ async fn guard_host(State(state): State<Shared>, req: Request, next: Next) -> Re
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     resp
+}
+
+// ---------------------------------------------------------------- updates
+
+fn updates_dir() -> PathBuf {
+    storage::data_dir().join("updates")
+}
+
+async fn update_check(State(state): State<Shared>) -> Response {
+    let result = std::mem::take(&mut *state.update_result.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut out = json!({ "current": update::CURRENT, "result": result, "newer": false, "can_install": update::install_dir().is_some() });
+    match update::latest(&state.http).await {
+        Ok(r) => {
+            out["newer"] = json!(update::is_newer(&r.version, update::CURRENT));
+            out["release"] = json!(r);
+            // Busy means a download is running; it already has its release.
+            if let Ok(mut slot) = state.update.try_lock() {
+                if out["newer"] == false {
+                    update::clean(&updates_dir());
+                }
+                *slot = Some(r);
+            }
+        }
+        Err(e) => out["error"] = json!(e),
+    }
+    Json(out).into_response()
+}
+
+async fn update_progress() -> impl IntoResponse {
+    Json(json!({ "done": update::DOWNLOADED.load(std::sync::atomic::Ordering::Relaxed) }))
+}
+
+/// `install: false` downloads and verifies; `true` then hands over to the installer and exits.
+#[derive(Deserialize)]
+struct UpdateRequest {
+    install: bool,
+}
+
+async fn update_run(State(state): State<Shared>, Json(req): Json<UpdateRequest>) -> Response {
+    let Some(dir) = update::install_dir() else {
+        return err(StatusCode::BAD_REQUEST, "Pembaruan otomatis hanya untuk aplikasi Windows yang dipasang lewat installer.");
+    };
+    let slot = state.update.lock().await;
+    let Some(release) = slot.as_ref().filter(|r| update::is_newer(&r.version, update::CURRENT)) else {
+        return err(StatusCode::BAD_REQUEST, "Belum ada versi baru.");
+    };
+    let installer = match update::download(&state.http, release, &updates_dir()).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::BAD_GATEWAY, e),
+    };
+    if req.install {
+        if let Err(e) = update::launch(&installer, &dir) {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, e);
+        }
+        // Let the answer reach the window first; the installer waits for this process to end.
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            std::process::exit(0);
+        });
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 // ---------------------------------------------------------------- static
@@ -730,6 +796,10 @@ fn startup_gc(workspace: &storage::Workspace, cache: &library::Cache, registry: 
     }
 }
 
+fn arg(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
 /// Run the HTTP server until Ctrl+C (or until the process exits, in desktop mode).
 async fn serve(listener: tokio::net::TcpListener, port: u16) {
     // Probe for Ghostscript off the request path (it runs `gs --version` once).
@@ -765,6 +835,14 @@ async fn serve(listener: tokio::net::TcpListener, port: u16) {
         workspace_lock: Mutex::new(()),
         registry: RwLock::new(registry),
         cache,
+        update: Mutex::new(None),
+        update_result: std::sync::Mutex::new(if arg("--updated") {
+            "updated"
+        } else if arg("--update-failed") {
+            "failed"
+        } else {
+            ""
+        }),
     });
     println!("  Pengaturan: {}", config_path.display());
     println!("  Data      : {}", data_dir.display());
@@ -806,6 +884,8 @@ fn build_app(state: Shared) -> Router {
         .route("/sales.js", get(sales_js))
         .route("/style.css", get(style_css))
         .route("/api/health", get(health))
+        .route("/api/update", get(update_check).post(update_run))
+        .route("/api/update/progress", get(update_progress))
         .route("/api/categories", get(categories))
         .route("/api/platforms", get(list_platforms))
         .route("/api/settings", get(get_settings).post(update_settings))

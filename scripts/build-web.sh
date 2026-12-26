@@ -29,6 +29,19 @@ cp -r webapp/video/worker.js webapp/video/pkg "$OUT/video/" # prebuilt, see weba
 cp assets/icon.png "$OUT/icon.png"
 cp assets/icon.ico "$OUT/favicon.ico"
 python3 webapp/make_index.py web/index.html "$OUT/index.html"
+
+# Update feed: the desktop app reads update.json and downloads the installer named in it; the web
+# version compares "web" with its own version.
+LATEST=$(ls releases | sed -n 's/^v//p' | sort -V | tail -1)
+SETUP="releases/v$LATEST/StockMetadataStudio-Setup-$LATEST.exe"
+mkdir -p "$OUT/download" && cp "$SETUP" "$OUT/download/"
+python3 - "$LATEST" "$SETUP" "releases/v$LATEST/notes.txt" "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" > "$OUT/update.json" <<'PY'
+import hashlib, json, os, sys
+version, setup, notes, web = sys.argv[1:]
+data = open(setup, "rb").read()
+lines = [l.strip() for l in open(notes, encoding="utf-8")] if os.path.exists(notes) else []
+print(json.dumps({"version": version, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "notes": [l for l in lines if l], "web": web}, ensure_ascii=False))
+PY
 touch "$OUT/.nojekyll" # GitHub Pages: serve files as they are
 
 echo "Selesai: $OUT ($(du -sh "$OUT" | cut -f1)). Coba lokal: python3 -m http.server -d $OUT 8080"
