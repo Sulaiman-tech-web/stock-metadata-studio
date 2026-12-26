@@ -69,6 +69,7 @@ const EXTRA_FORMATS = [{ id: 'generic', label: 'Semua kolom (Excel)' }, { id: 'c
 
 let items = [];
 let presets = [];
+let sales = []; // imported reports: {name, kind: 'sales' | 'catalog', assets: [{t, f, k, n}]}
 let selected = null;
 let categories = [], platforms = [];
 let settings = null, health = null;
@@ -76,6 +77,7 @@ let running = false, stopRequested = false;
 let opts = {
   engine: 'ai', language: 'en', assetType: 'auto', style: 'none', background: 'none', keywordTarget: 45, titleMax: 70, extraKeywords: '', hintTemplate: '',
   aiGenerated: false, aiModel: '', exportFormat: 'adobe', vecteezyLicense: 'pro', queueFilter: 'all',
+  useSales: true,
   folderPath: '', scanRecursive: false, scanEmbedded: true,
   customColumns: 'Filename = {filename}\nTitle = {title}\nDescription = {description_or_title}\nKeywords = {keywords}\nCategory = {category}', customDelim: ',', customBom: false,
 };
@@ -123,7 +125,7 @@ function slimItem(i) {
   const { retries, ...rest } = i;
   return { ...rest, status: rest.status === 'working' ? 'pending' : rest.status };
 }
-function workspaceDoc() { return { version: 3, items: items.map(slimItem), opts, presets }; }
+function workspaceDoc() { return { version: 3, items: items.map(slimItem), opts, presets, sales: sales.map(({ name, kind, assets }) => ({ name, kind, assets })) }; }
 function persist() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 500); }
 async function flush() {
   if (saving) { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); return; }
@@ -138,6 +140,7 @@ async function restore() {
   if (Array.isArray(doc.items)) {
     items = doc.items.filter(i => i && i.uid);
     presets = Array.isArray(doc.presets) ? doc.presets : [];
+    sales = Array.isArray(doc.sales) ? doc.sales.filter(s => s && Array.isArray(s.assets)) : [];
     Object.assign(opts, doc.opts || {});
     return false;
   }
@@ -432,6 +435,7 @@ function requestOptions(item) {
   return {
     language: opts.language, asset_type: opts.assetType === 'auto' ? item.kind : opts.assetType, style: opts.style, background: opts.background,
     orientation: item.orientation || 'none', extra_keywords: opts.extraKeywords, keyword_target: +opts.keywordTarget || 45, title_max: +opts.titleMax || 70, ai_generated: !!opts.aiGenerated,
+    ...bestSellerOptions(item),
   };
 }
 function addUsage(item, meta) {
@@ -455,6 +459,7 @@ async function processItem(item) {
     } else if (opts.engine === 'ai' && item.previewFrom === 'embedded') {
       meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : WEB ? ' atau pakai aplikasi desktop dengan Ghostscript agar file vektor dirender penuh' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
     }
+    if (copiesBestSeller(item, meta)) meta.warnings.push('Judul ini sama dengan judul aset terlaris Anda. Ubah agar tidak dianggap konten kembar.');
     addUsage(item, meta);
     item.meta = meta; item.status = 'done'; item.reviewed = null;
     quickQc(item);
@@ -483,7 +488,7 @@ async function run(targets, wanted = () => true) {
   if (running) return;
   if (!targets.length) return notify('Tidak ada aset yang perlu diproses. Tambahkan aset atau pilih "Ulangi yang tampil".', 'info');
   if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].usable) { openSettings(); return notify('Lengkapi API key / endpoint dulu, atau pilih mesin Lokal.', 'error'); }
-  running = true; stopRequested = false; setRunning(true);
+  running = true; stopRequested = false; setRunning(true); learnedCache = null; // the queue may know more titles now
   const total = targets.length; let finished = 0; const queue = [...targets];
   const startLimit = opts.engine === 'ai' ? (settings?.concurrency || 3) : 8;
   const pace = newPace(startLimit); let halted = '';
@@ -1004,6 +1009,81 @@ function wireReview() {
   $('#rvImg').addEventListener('error', () => { if ($('#rvImg').getAttribute('src')) { $('#rvImg').classList.add('hidden'); $('#rvNoImg').classList.remove('hidden'); } });
 }
 
+// ------------------------------------------------------------------ best sellers
+let learnedCache = null;
+/** Titles and keywords the reports lack are looked up in the queue (by filename or title). */
+function learned() {
+  return learnedCache ||= SalesReport.learn(sales, items.filter(i => i.meta?.title).map(i => ({ t: i.meta.title, f: i.filename, k: i.meta.keywords || [] })));
+}
+const salesReady = () => sales.some(s => s.kind === 'sales') && learned().assets.length > 0;
+function bestSellerOptions(item) {
+  if (!opts.useSales || opts.engine !== 'ai' || !item.hasPreview || !salesReady()) return {};
+  const ex = SalesReport.examples(learned(), `${SalesReport.stem(item.filename)} ${item.hint || ''} ${opts.hintTemplate}`, 6, item.filename);
+  return { best_titles: ex.titles, best_keywords: ex.keywords };
+}
+const copiesBestSeller = (item, meta) => meta.engine !== 'local' && opts.useSales && salesReady() && learned().assets.some(a => SalesReport.stem(a.f) !== SalesReport.stem(item.filename) && SalesReport.norm(a.t) === SalesReport.norm(meta.title));
+function salesChanged() { learnedCache = null; persist(); renderSales(); }
+function renderSales() {
+  const ready = salesReady(), l = ready ? learned() : null;
+  $('#useSales').disabled = !ready; $('#useSales').checked = ready && !!opts.useSales;
+  $('#salesHint').textContent = ready ? `${l.assets.length} aset terjual, ${fmtNum(l.sales)} penjualan. Hanya untuk mesin AI dan aset yang punya pratinjau.` : 'Muat laporan penjualan supaya AI meniru pola judul dan keyword yang laku.';
+  $('#salesSources').replaceChildren(...sales.map(salesSourceEl));
+  const box = $('#salesResult');
+  if (!l) { box.replaceChildren(...(sales.length ? [el('p', { class: 'hint', text: sales.some(s => s.kind === 'sales') ? 'Belum ada aset terjual yang diketahui judulnya. Periksa kolom di atas, atau tambahkan CSV metadata berisi nama file dan judul.' : 'Tambahkan juga laporan penjualannya. CSV metadata saja tidak menunjukkan apa yang laku.' })] : [])); return; }
+  const notes = [];
+  if (l.assets.length < 20) notes.push(`Baru ${l.assets.length} aset terjual, jadi polanya masih lemah. Hasil lebih bisa dipercaya mulai sekitar 20 aset.`);
+  if (l.withKeywords < l.assets.length / 2) notes.push(`${l.assets.length - l.withKeywords} aset tidak punya data keyword; untuk aset itu dipakai kata di judulnya.`);
+  if (l.untitled) notes.push(`${l.untitled} aset terjual dilewati karena judulnya tidak ditemukan.`);
+  box.replaceChildren(
+    el('span', { class: 'lbl', text: 'Paling laku' }),
+    el('ol', { class: 'sales-top' }, ...l.assets.slice(0, 10).map(a => el('li', {}, el('span', { text: a.t }), el('b', { text: `${fmtNum(a.n)}×` })))),
+    ...(l.terms.length ? [el('span', { class: 'lbl', text: 'Kata yang asetnya terjual di atas rata-rata' }),
+      el('div', { class: 'chips sales-terms' }, ...l.terms.map(x => el('span', { class: 'chip', title: `Dipakai ${x.c} aset, ${x.n} penjualan`, text: x.w })))] : []),
+    ...notes.map(t => el('p', { class: 'hint', text: '⚠ ' + t })));
+}
+const SALES_FIELDS = { title: 'Judul', filename: 'Nama file', id: 'ID aset', keywords: 'Keyword', sales: 'Jumlah terjual' };
+function salesSourceEl(src) {
+  const total = src.assets.reduce((s, a) => s + a.n, 0);
+  const info = src.kind === 'catalog' ? `CSV metadata · ${src.assets.length} aset` : `Laporan penjualan · ${src.assets.length} aset terjual · ${fmtNum(total)} penjualan`;
+  const head = el('div', { class: 'row-between' }, el('span', {}, el('b', { text: src.name }), el('span', { class: 'meta-line', text: ` ${info}` })),
+    el('button', { class: 'linkbtn', type: 'button', text: 'Hapus', 'aria-label': `Hapus ${src.name}`, onclick: () => { sales = sales.filter(s => s !== src); salesChanged(); } }));
+  if (!src.rows) return el('div', { class: 'sales-src' }, head); // loaded from the workspace: the raw rows are not kept
+  const first = src.rows[src.guess.header + 1] || [], names = src.guess.header >= 0 ? src.rows[src.guess.header] : [];
+  const update = () => { src.assets = SalesReport.aggregate(src.rows, src.guess); src.kind = src.guess.kind; $('#salesNotice').className = 'notice'; salesChanged(); };
+  const pick = (label, options, value, set) => { const s = el('select', { 'aria-label': label }, ...options.map(([v, t]) => el('option', { value: v, text: t }))); s.value = String(value); s.addEventListener('change', () => { set(s.value); update(); }); return el('div', { class: 'field' }, el('span', { class: 'lbl', text: label }), s); };
+  const cols = Array.from({ length: src.guess.width }, (_, i) => [String(i), `${names[i] || `Kolom ${i + 1}`}${first[i] ? ` (${first[i].slice(0, 24)})` : ''}`]);
+  const map = el('details', {}, el('summary', { text: 'Atur kolom' }), el('div', { class: 'grid2' },
+    pick('Jenis file', [['sales', 'Laporan penjualan'], ['catalog', 'CSV metadata (untuk keyword)']], src.guess.kind, v => { src.guess.kind = v; }),
+    ...SalesReport.FIELDS.map(f => pick(SALES_FIELDS[f], [['-1', f === 'sales' ? 'Tidak ada: 1 baris = 1 penjualan' : 'Tidak ada'], ...cols], src.guess.map[f], v => { src.guess.map[f] = +v; }))));
+  map.open = !!src.open || !src.assets.length; map.addEventListener('toggle', () => { src.open = map.open; });
+  return el('div', { class: 'sales-src' }, head, map);
+}
+async function addSalesFiles(files) {
+  const failed = [];
+  for (const f of files) {
+    try {
+      if (f.size > 30 * 1024 * 1024) throw new Error('lebih dari 30 MB');
+      const rows = SalesReport.parseCsv(SalesReport.decode(new Uint8Array(await f.arrayBuffer())));
+      if (rows.length < 2) throw new Error('tidak ada baris data');
+      const guess = SalesReport.guess(rows), src = { name: f.name, kind: guess.kind, assets: SalesReport.aggregate(rows, guess), rows, guess };
+      const old = sales.findIndex(s => s.name === f.name); // the same report again replaces the old copy
+      if (old >= 0) sales[old] = src; else sales.push(src);
+    } catch (e) { failed.push(`${f.name}: ${e.message}`); }
+  }
+  salesChanged();
+  const unclear = sales.filter(s => s.rows && !s.assets.length).map(s => s.name);
+  if (failed.length) notify(`Tidak bisa dibaca: ${failed.join('; ')}`, 'error', '#salesNotice');
+  else if (unclear.length) notify(`Kolom di ${unclear.join(', ')} tidak dikenali. Pilih kolomnya di "Atur kolom".`, 'info', '#salesNotice');
+  else notify('Laporan dimuat. Periksa apakah daftar di bawah sesuai dengan aset terlaris Anda.', 'success', '#salesNotice');
+}
+function wireSales() {
+  $('#salesOpen').addEventListener('click', () => { learnedCache = null; $('#salesNotice').className = 'notice'; renderSales(); openModal('#salesModal'); $('#salesPick').focus(); });
+  $('#salesPick').addEventListener('click', () => $('#salesFile').click());
+  $('#salesFile').addEventListener('change', async e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) await addSalesFiles(files); });
+  $('#useSales').addEventListener('change', e => { opts.useSales = e.target.checked; persist(); });
+  renderSales();
+}
+
 // ------------------------------------------------------------------ bulk edit & presets
 function openModal(id) { $(id).classList.add('on'); }
 function closeModals() { $$('.modal.on').forEach(m => m.classList.remove('on')); if (review.on) reviewClosed(); }
@@ -1289,7 +1369,7 @@ function wire() {
   // modals
   $$('[data-close]').forEach(b => b.addEventListener('click', closeModals));
   $$('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
-  wireReview();
+  wireReview(); wireSales();
   $('#bulkOpen').addEventListener('click', openBulk); $('#bulkApply').addEventListener('click', applyBulk);
   $('#customEdit').addEventListener('click', () => { $('#customCols').value = opts.customColumns; $('#customDelim').value = opts.customDelim; $('#customBom').checked = !!opts.customBom; openModal('#customModal'); });
   $('#customSave').addEventListener('click', () => { opts.customColumns = $('#customCols').value; opts.customDelim = $('#customDelim').value; opts.customBom = $('#customBom').checked; persist(); closeModals(); notify(`Template kustom disimpan (${parseCustomColumns().length} kolom).`); });

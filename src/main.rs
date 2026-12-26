@@ -30,6 +30,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore};
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const TIMER_JS: &str = include_str!("../web/timer.js");
+const SALES_JS: &str = include_str!("../web/sales.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 /// Default request body cap (JSON payloads, legacy base64 previews).
 const BODY_LIMIT: usize = 15 * 1024 * 1024;
@@ -110,6 +111,10 @@ async fn app_js() -> Response {
 
 async fn timer_js() -> Response {
     static_asset(TIMER_JS, "text/javascript; charset=utf-8")
+}
+
+async fn sales_js() -> Response {
+    static_asset(SALES_JS, "text/javascript; charset=utf-8")
 }
 
 async fn style_css() -> Response {
@@ -724,6 +729,7 @@ fn build_app(state: Shared) -> Router {
         .route("/", get(home))
         .route("/app.js", get(app_js))
         .route("/timer.js", get(timer_js))
+        .route("/sales.js", get(sales_js))
         .route("/style.css", get(style_css))
         .route("/api/health", get(health))
         .route("/api/categories", get(categories))

@@ -30,6 +30,7 @@ jobs:
         run: |
           cargo test --workspace
           node webapp/video/test.mjs
+          node webapp/sales.test.mjs
       - name: Build static site
         run: scripts/build-web.sh
       - uses: actions/upload-pages-artifact@v3

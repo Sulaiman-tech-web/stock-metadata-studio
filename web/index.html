@@ -55,6 +55,10 @@
               <div class="preset-row"><select id="presetSelect" aria-label="Preset"><option value="">— pilih preset —</option></select>
                 <button class="btn sm" id="presetSave" type="button" title="Simpan pengaturan saat ini sebagai preset">Simpan</button>
                 <button class="btn sm danger" id="presetDelete" type="button" title="Hapus preset terpilih">Hapus</button></div></div>
+            <div class="field"><span class="lbl">Belajar dari aset terlaris</span>
+              <button class="btn" id="salesOpen" type="button" style="width:100%">📈 Laporan penjualan…</button>
+              <label class="check" style="margin-top:6px"><input type="checkbox" id="useSales" /> Beri AI contoh dari aset terlaris saya</label>
+              <p class="hint" id="salesHint"></p></div>
             <div class="field"><span class="lbl">Mesin</span>
               <div class="seg" id="engineSeg"><button type="button" data-engine="ai">AI Vision</button><button type="button" data-engine="local">Lokal (offline)</button></div>
               <p class="hint" id="engineHint"></p></div>
@@ -152,7 +156,7 @@
     </article>
   </section>
 
-  <footer class="footer"><div>Stock Metadata Studio v0.6.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
+  <footer class="footer"><div>Stock Metadata Studio v0.7.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
     <div style="text-align:right">Bukan alat persetujuan resmi platform. Selalu tinjau sebelum submit.<br/><a href="https://helpx.adobe.com/stock/contributor/help/csv-upload.html" target="_blank" rel="noreferrer">Panduan CSV Adobe Stock ↗</a></div></footer>
 </div>
 
@@ -220,6 +224,22 @@
   </div>
 </div>
 
+<!-- Best sellers -->
+<div class="modal" id="salesModal" role="dialog" aria-modal="true" aria-labelledby="salesTitle">
+  <div class="modal-card wide">
+    <div class="panel-head"><div><h2 class="panel-title" id="salesTitle">Aset terlaris</h2><p class="panel-sub">Muat laporan penjualan (CSV) dari portal. AI meniru gaya judul yang laku dan mendahulukan keyword yang laku, bila cocok dengan gambarnya.</p></div><button class="btn ghost" data-close type="button" aria-label="Tutup">✕</button></div>
+    <div class="panel-body">
+      <button class="btn primary" id="salesPick" type="button" style="width:100%">+ Tambah file CSV</button>
+      <input id="salesFile" type="file" accept=".csv,.tsv,.txt,text/csv" multiple hidden />
+      <p class="hint">Laporan tanpa keyword? Tambahkan juga CSV metadata yang dulu Anda upload; keyword dicocokkan lewat nama file atau judul. Jangan memuat dua laporan dengan periode yang tumpang tindih, karena penjualannya terhitung dua kali.</p>
+      <div class="notice" id="salesNotice" role="status" aria-live="polite"></div>
+      <div id="salesSources"></div>
+      <div id="salesResult"></div>
+      <p class="hint">Yang disimpan hanya judul, nama file, keyword, dan jumlah terjual, di perangkat ini. Saat dipakai, 6 judul dan hingga 25 keyword ikut dikirim ke penyedia AI Anda (sekitar 200–300 token per aset).</p>
+    </div>
+  </div>
+</div>
+
 <!-- Bulk edit modal -->
 <div class="modal" id="bulkModal" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
   <div class="modal-card">
@@ -256,6 +276,7 @@
   </div>
 </div>
 
+<script src="sales.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
