@@ -391,6 +391,19 @@ async function route(method, url, body) {
   const data = () => (body ? body.text().then((t) => (t ? JSON.parse(t) : {})) : Promise.resolve({}));
   switch (`${method} ${p}`) {
     case 'GET health': return json({ ok: true, version: core.version(), folder_picker: canPickFolder(), web: true });
+    case 'GET update': {
+      const out = { current: core.version(), result: '', newer: false, web: true };
+      try {
+        const r = await (await fetch('update.json', { cache: 'no-store' })).json();
+        const [a, b] = [r.web, out.current].map((v) => v.split('.').map(Number));
+        const k = a.findIndex((n, i) => n !== b[i]);
+        out.newer = k >= 0 && a[k] > b[k]; out.release = { version: r.web, notes: r.notes || [] };
+      } catch { out.error = 'Tidak bisa mengecek pembaruan. Periksa koneksi internet.'; }
+      return json(out);
+    }
+    case 'POST update': // refresh the browser's cached copies, then the page reloads itself
+      await Promise.all(['./', 'app.js', 'sales.js', 'timer.js', 'style.css', 'web-backend.js', 'pkg/sms_web.js', 'pkg/sms_web_bg.wasm', 'video/worker.js'].map((f) => fetch(f, { cache: 'reload' })));
+      return json({ ok: true });
     case 'GET categories': return json({ categories: catalog.categories });
     case 'GET platforms': return json({ platforms: catalog.platforms });
     case 'GET settings': return json(JSON.parse(core.settings_view(configText)));
@@ -485,8 +498,9 @@ function adaptUi(health) {
   if (emptyInfo) emptyInfo.lastChild.textContent = '. Semua hasil tersimpan otomatis di browser ini.';
   const foot = document.querySelector('.footer > div');
   if (foot) {
+    const check = foot.querySelector('#updateCheck'); // app.js listens on it
     foot.replaceChildren(
-      document.createTextNode(`Stock Metadata Studio Web v${core.version()} · berjalan di browser Anda (WebAssembly), tanpa server.`), document.createElement('br'),
+      document.createTextNode(`Stock Metadata Studio Web v${core.version()} · berjalan di browser Anda (WebAssembly), tanpa server. `), check, document.createElement('br'),
       document.createTextNode('API key, workspace dan pratinjau disimpan hanya di browser ini; AI dipanggil langsung dari browser ke penyedia pilihan Anda. Jangan simpan key di komputer umum. '),
       Object.assign(document.createElement('button'), { className: 'linkbtn', type: 'button', textContent: 'Hapus semua data di browser ini', onclick: clearAll }),
     );

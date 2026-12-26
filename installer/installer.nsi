@@ -30,6 +30,7 @@ BrandingText "${APPNAME} ${VERSION}"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
@@ -61,17 +62,72 @@ VIAddVersionKey /LANG=${LANG_INDONESIAN} "LegalCopyright" "MIT License"
   Sleep 500
 !macroend
 
-Function .onInit
-  !insertmacro MUI_LANGDLL_DISPLAY
+; Set by "/S /UPDATE" (how the app updates itself): replace the program, keep everything else as
+; it is, and open the app again.
+Var Update
+
+; The app exits right after starting us. Its exe can be opened for writing once it has ended.
+Function WaitForApp
+  StrCpy $1 0
+  ${Do}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${EXENAME}" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      Return
+    ${EndIf}
+    IntOp $1 $1 + 1
+    ${If} $1 == 40 ; 10 seconds: it is stuck, or a second copy is open
+      !insertmacro CloseApp
+    ${EndIf}
+    Sleep 250
+  ${LoopUntil} $1 >= 60
+FunctionEnd
+
+; Any failure leaves the old program in place and opens it again.
+Function UpdateFailed
+  SetErrorLevel 1
+  Delete "$INSTDIR\${EXENAME}.new"
+  Exec '"$INSTDIR\${EXENAME}" --update-failed'
+  Quit
+FunctionEnd
+
+Function ReplaceProgram
+  Call WaitForApp
+  SetOverwrite try
+  ClearErrors
+  File "/oname=${EXENAME}.new" "${SRC}\${EXENAME}"
+  File "${SRC}\WebView2Loader.dll"
+  ${If} ${Errors}
+    Call UpdateFailed
+  ${EndIf}
+  Delete "$INSTDIR\${EXENAME}.old"
+  ClearErrors
+  Rename "$INSTDIR\${EXENAME}" "$INSTDIR\${EXENAME}.old"
+  ${If} ${Errors}
+    Call UpdateFailed
+  ${EndIf}
+  Rename "$INSTDIR\${EXENAME}.new" "$INSTDIR\${EXENAME}"
+  ${If} ${Errors}
+    Rename "$INSTDIR\${EXENAME}.old" "$INSTDIR\${EXENAME}"
+    Call UpdateFailed
+  ${EndIf}
+  Delete "$INSTDIR\${EXENAME}.old"
+  File "${SRC}\README.txt"
+  SetOverwrite on
 FunctionEnd
 
 Section "!${APPNAME}" SecMain
   SectionIn RO
-  !insertmacro CloseApp
   SetOutPath "$INSTDIR"
-  File "${SRC}\${EXENAME}"
-  File "${SRC}\WebView2Loader.dll"
-  File "${SRC}\README.txt"
+  ${If} $Update == 1
+    Call ReplaceProgram
+  ${Else}
+    !insertmacro CloseApp
+    File "${SRC}\${EXENAME}"
+    File "${SRC}\WebView2Loader.dll"
+    File "${SRC}\README.txt"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
@@ -95,8 +151,11 @@ Section "!${APPNAME}" SecMain
   ${If} $0 == ""
     ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WV2_GUID}" "pv"
   ${EndIf}
+  ${If} $0 == "0.0.0.0"
+    StrCpy $0 ""
+  ${EndIf}
   ${If} $0 == ""
-  ${OrIf} $0 == "0.0.0.0"
+  ${AndIfNot} ${Silent}
     MessageBox MB_YESNO|MB_ICONINFORMATION "Microsoft Edge WebView2 Runtime belum terpasang.$\r$\nTanpa itu aplikasi akan terbuka di browser, bukan di jendelanya sendiri.$\r$\n$\r$\nBuka halaman unduhan resmi Microsoft sekarang?" IDNO +2
       ExecShell "open" "https://developer.microsoft.com/microsoft-edge/webview2/"
   ${EndIf}
@@ -106,9 +165,30 @@ Section "Shortcut di Desktop" SecDesktop
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}"
 SectionEnd
 
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+    SectionSetFlags ${SecDesktop} 0 ; do not bring back a Desktop shortcut the user removed
+  ${EndIf}
+  ${IfNot} ${Silent}
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Update == 1
+    Exec '"$INSTDIR\${EXENAME}" --updated'
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   !insertmacro CloseApp
   Delete "$INSTDIR\${EXENAME}"
+  Delete "$INSTDIR\${EXENAME}.old"
+  Delete "$INSTDIR\${EXENAME}.new"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\Uninstall.exe"
