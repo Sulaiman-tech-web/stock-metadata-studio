@@ -1,0 +1,3 @@
+Pesan API key ditolak kini berisi langkah perbaikannya
+Spasi dan baris baru yang ikut tersalin di API key dibuang otomatis
+Penyedia cadangan dipakai saat key Gemini ditolak

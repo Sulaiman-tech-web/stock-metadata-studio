@@ -288,10 +288,12 @@ impl Config {
             if u.clear_key {
                 pc.api_key.clear();
             } else if let Some(k) = u.api_key.filter(|k| !k.trim().is_empty()) {
-                if k.chars().any(char::is_control) || k.len() > 512 {
-                    return Err("Format API key tidak valid.".into());
+                // Copying from a web page or chat can add line breaks and spaces inside the key.
+                let k: String = k.chars().filter(|c| !c.is_whitespace()).collect();
+                if !k.chars().all(|c| c.is_ascii_graphic()) || k.len() > 512 {
+                    return Err("API key berisi karakter yang tidak dikenal (mungkin yang tersalin adalah versi tersamar, misalnya \"AQ.…\"). Salin ulang dengan tombol Copy.".into());
                 }
-                pc.api_key = k.trim().to_string();
+                pc.api_key = k;
             }
         }
         Ok(next.normalized())
@@ -407,6 +409,14 @@ pub async fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_pasted_keys() {
+        let set = |k: &str| Config::default().apply(serde_json::from_value(serde_json::json!({ "providers": { "gemini": { "api_key": k } } })).unwrap());
+        assert_eq!(set(" AQ.ab\n cd-_1 ").unwrap().provider_cfg("gemini").api_key, "AQ.abcd-_1");
+        assert!(set("AQ.ab…cd").unwrap_err().contains("Salin ulang"));
+        assert!(set("AIza••••1234").is_err());
+    }
 
     #[test]
     fn mask_never_reveals_short_keys() {
