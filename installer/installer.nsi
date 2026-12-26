@@ -24,6 +24,9 @@ RequestExecutionLevel user
 
 Name "${APPNAME}"
 OutFile "${OUTFILE}"
+!ifdef SIGN
+  !uninstfinalize '"${SIGN}" "%1"' = 0
+!endif
 InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
 InstallDirRegKey HKCU "Software\StockMetadataStudio" "InstallDir"
 BrandingText "${APPNAME} ${VERSION}"

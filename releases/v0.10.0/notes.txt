@@ -1,0 +1,3 @@
+Tampilan baru: antrean, tombol Generate, dan keyword terlihat dalam satu layar
+Pengaturan metadata bisa dilipat, dengan ringkasan isinya
+Pindah aset di antrean dengan tombol panah atas dan bawah

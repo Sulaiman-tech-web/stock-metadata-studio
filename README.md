@@ -9,7 +9,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **📈 Belajar dari aset terlaris:** muat laporan penjualan (CSV) dari portal mana pun. AI meniru gaya judul yang laku dan mendahulukan keyword yang laku, hanya bila cocok dengan gambarnya. Kolom dikenali otomatis dan bisa diatur manual; laporan tanpa keyword bisa dilengkapi dengan CSV metadata lama. Hanya untuk mesin AI dan aset yang punya pratinjau.
 - **⟳ Pembaruan otomatis:** aplikasi memberi tahu saat ada versi baru. Satu klik untuk mengunduh, memasang tanpa uninstall, lalu terbuka lagi dengan pekerjaan dan pengaturan yang sama.
 - **🌙 Mode batch (±50% lebih murah):** kirim ratusan aset sekaligus ke Batch API Gemini, OpenAI, atau Claude. Hasil datang belakangan (paling lama 24 jam), dan aplikasi boleh ditutup. Hasil diambil otomatis saat aplikasi terbuka. Penyedia cadangan tidak dipakai di mode ini.
-- **⚡ Tinjau cepat:** tinjau aset satu per satu dari keyboard dengan gambar besar, yang paling berisiko dulu; `Enter` setujui, `R` ulangi AI, `E` edit.
+- **Tinjau cepat:** tinjau aset satu per satu dari keyboard dengan gambar besar, yang paling berisiko dulu; `Enter` setujui, `R` ulangi AI, `E` edit.
 - **Batch besar & hemat:** ribuan aset tersimpan di disk (bukan localStorage), pratinjau tidak hilang saat app ditutup, gambar ke AI 768 px (token gambar Gemini ~4× lebih sedikit dibanding 1024 px), **token nyata dari respons API** + estimasi biaya, dan paralel otomatis turun saat kena rate limit.
 - **Edit massal & preset:** tambah/hapus keyword, set kategori atau petunjuk untuk aset yang sedang tampil; simpan pengaturan per niche sebagai preset.
 - **10 penyedia AI Vision** dengan API key Anda sendiri: Google Gemini, OpenAI, Anthropic Claude, **Meta Muse (Muse Spark)**, OpenRouter, xAI Grok, Mistral, Groq, **Ollama (lokal, gratis)**, dan endpoint kustom OpenAI-compatible (LM Studio, vLLM). Atau **Mode Lokal** (offline, gratis, tidak melihat gambar).
@@ -20,10 +20,10 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
-Unduh dari folder [`releases/v0.9.2`](releases/v0.9.2):
+Unduh dari folder [`releases/v0.10.0`](releases/v0.10.0):
 
-- **`StockMetadataStudio-Setup-0.9.2.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.9.2.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.10.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.10.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 
@@ -44,7 +44,7 @@ Mode browser lama tetap ada: `StockMetadataStudio.exe --browser` (membuka `http:
 > Windows SmartScreen bisa memperingatkan karena EXE tidak ditandatangani (code signing berbayar). Pilih **More info → Run anyway**, atau build sendiri dari source.
 
 ### Merilis versi baru
-Naikkan versi di `Cargo.toml`, `webapp/wasm/Cargo.toml`, `assets/app.rc` dan `web/index.html`, jalankan `scripts/build-windows.sh`, lalu simpan installer, ZIP, `SHA256SUMS` dan `notes.txt` (satu perubahan per baris) di `releases/v<versi>/`. Setelah masuk ke `main`, situs menerbitkan `update.json` dan semua aplikasi terpasang menawarkannya.
+Naikkan versi di `Cargo.toml`, `webapp/wasm/Cargo.toml`, `assets/app.rc` dan `web/index.html`, jalankan `scripts/build-windows.sh`, lalu simpan installer, ZIP, `SHA256SUMS` dan `notes.txt` (satu perubahan per baris) di `releases/v<versi>/`. Setelah masuk ke `main`, situs menerbitkan `update.json` dan semua aplikasi terpasang menawarkannya. Untuk menandatangani kode, isi `SMS_SIGN` dengan path absolut program yang menandatangani file pada argumennya; aplikasi, uninstaller, dan installer ditandatangani otomatis.
 
 ### Dari source (Windows/macOS/Linux)
 Butuh Rust stable (https://rust-lang.org/tools/install/).
@@ -56,7 +56,7 @@ cargo run --release
 Aplikasi yang sama juga berjalan sebagai **website statis**. UI-nya sama, dan logika intinya (penyedia AI, mesin lokal, cek kualitas, CSV, IPTC/XMP, pratinjau) adalah kode Rust yang sama, di-compile ke WebAssembly. Tidak ada server backend:
 
 - **API key, antrean, metadata dan pratinjau disimpan di browser pengguna** (IndexedDB). Permintaan AI dikirim langsung dari browser ke penyedia pilihan pengguna dengan key miliknya sendiri. Tombol *Hapus semua data di browser ini* ada di footer.
-- **Mode Folder** (pindai folder, tulis IPTC/XMP langsung ke file) memakai File System Access API: **Chrome/Edge desktop**. Di Firefox/Safari, seret file lewat tab File. *✎ Tulis ke file* lalu mengunduh salinan JPG/PNG bermetadata sebagai ZIP.
+- **Mode Folder** (pindai folder, tulis IPTC/XMP langsung ke file) memakai File System Access API: **Chrome/Edge desktop**. Di Firefox/Safari, seret file lewat tab File. *Tulis ke file* lalu mengunduh salinan JPG/PNG bermetadata sebagai ZIP.
 - **Video HEVC/H.265, ProRes, DNxHD, CineForm, Animation dll. dibaca langsung di browser.** Pemutar bawaan browser dicoba dulu. Bila codec-nya tidak didukung, decoder FFmpeg kecil (WebAssembly, ±1,2 MB terkompresi, `webapp/video`) diunduh sekali. Beberapa momen dalam video dibandingkan, lalu frame dengan gambar paling lengkap yang dipakai (animasi sering dimulai dari latar kosong). File tidak diunggah dan tidak dimuat utuh ke RAM.
 - **Tidak ada Ghostscript di browser.** EPS/AI memakai thumbnail tersemat (atau JPG bernama sama); aplikasi desktop bisa merender penuh.
 - **CORS:** Gemini (diuji), OpenAI, Claude (header `anthropic-dangerous-direct-browser-access`) dan OpenRouter menerima panggilan langsung dari browser. Penyedia yang menolak akan menampilkan pesan "menolak akses langsung dari website (CORS)": pilih penyedia lain atau pakai aplikasi desktop. Ollama lokal perlu `OLLAMA_ORIGINS=<alamat situs>`.
@@ -102,12 +102,12 @@ Daftar model diverifikasi Desember 2026. Saat pertama kali dibuka, v0.5.2 memind
 3. Atur bahasa, jumlah keyword, keyword wajib, dan petunjuk default (misalnya lokasi). Simpan sebagai **preset** bila sering dipakai.
 4. Tekan **Generate metadata**. Panel kiri menampilkan perkiraan token/biaya. Proses berjalan paralel. Saat kena limit per menit, antrean menunggu sesuai waktu dari penyedia lalu lanjut sendiri; aset tidak ditandai gagal. Bila kuota harian atau saldo habis, proses berhenti dan sisanya tetap di antrean.
 5. Pilih **platform tujuan** di panel kanan. Skor kualitas per aset muncul di antrean. Filter **Perlu dicek** menampilkan aset yang belum disetujui dengan skor < 80, atau yang gambarnya tidak dilihat AI dengan jelas.
-   - **⚡ Tinjau cepat** menampilkan aset itu satu per satu dengan gambar besar, yang paling berisiko dulu: `Enter` setujui, `R` minta AI mengulang (hasilnya kembali ke akhir daftar), `E` edit judul, `K` tambah keyword, `→` lewati, `←` kembali, `U` batalkan.
+   - **Tinjau cepat** menampilkan aset itu satu per satu dengan gambar besar, yang paling berisiko dulu: `Enter` setujui, `R` minta AI mengulang (hasilnya kembali ke akhir daftar), `E` edit judul, `K` tambah keyword, `→` lewati, `←` kembali, `U` batalkan.
    - Persetujuan tersimpan. Aset muncul lagi bila dibuat ulang, atau bila ada error baru (mis. setelah ganti platform). Skor hanya memeriksa aturan platform, jadi cocokkan judul dengan gambarnya.
    - Untuk banyak aset sekaligus, pakai **Edit massal**.
 6. Kirim ke portal:
-   - **↓ Unduh CSV** untuk platform yang dipilih, atau
-   - **✎ Tulis ke file** (Mode Folder, JPG/PNG): upload file langsung; Adobe Stock, Shutterstock, iStock, dan Dreamstime membaca judul & keyword dari file. EPS/AI/SVG/video tetap memakai CSV.
+   - **Unduh CSV** untuk platform yang dipilih, atau
+   - **Tulis ke file** (Mode Folder, JPG/PNG): upload file langsung; Adobe Stock, Shutterstock, iStock, dan Dreamstime membaca judul & keyword dari file. EPS/AI/SVG/video tetap memakai CSV.
 
 ## Format CSV
 
