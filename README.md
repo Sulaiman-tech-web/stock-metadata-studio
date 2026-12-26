@@ -1,4 +1,4 @@
-# Stock Metadata Studio v0.7
+# Stock Metadata Studio v0.8
 
 Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset microstock, lalu mengirimnya ke portal lewat **CSV upload massal** atau **metadata yang ditulis langsung ke file** (IPTC/XMP).
 
@@ -7,6 +7,7 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 - **Tulis ke file:** judul, deskripsi, dan keyword ditulis sebagai IPTC + XMP ke JPG/PNG asli. Data gambar, EXIF, hak cipta, dan profil warna tidak diubah; hasilnya diverifikasi dulu sebelum file diganti.
 - **Cek kualitas per platform:** skor 0–100 per aset (batas judul/keyword, merek dagang, keyword spam, bentuk tunggal/jamak ganda, kata judul yang belum ada di keyword) ditambah deteksi **judul kembar, keyword ≥80% sama, dan gambar yang sangat mirip** (risiko ditolak sebagai *similar content*).
 - **📈 Belajar dari aset terlaris:** muat laporan penjualan (CSV) dari portal mana pun. AI meniru gaya judul yang laku dan mendahulukan keyword yang laku, hanya bila cocok dengan gambarnya. Kolom dikenali otomatis dan bisa diatur manual; laporan tanpa keyword bisa dilengkapi dengan CSV metadata lama. Hanya untuk mesin AI dan aset yang punya pratinjau.
+- **🌙 Mode batch (±50% lebih murah):** kirim ratusan aset sekaligus ke Batch API Gemini, OpenAI, atau Claude. Hasil datang belakangan (paling lama 24 jam), dan aplikasi boleh ditutup. Hasil diambil otomatis saat aplikasi terbuka. Penyedia cadangan tidak dipakai di mode ini.
 - **⚡ Tinjau cepat:** tinjau aset satu per satu dari keyboard dengan gambar besar, yang paling berisiko dulu; `Enter` setujui, `R` ulangi AI, `E` edit.
 - **Batch besar & hemat:** ribuan aset tersimpan di disk (bukan localStorage), pratinjau tidak hilang saat app ditutup, gambar ke AI 768 px (token gambar Gemini ~4× lebih sedikit dibanding 1024 px), **token nyata dari respons API** + estimasi biaya, dan paralel otomatis turun saat kena rate limit.
 - **Edit massal & preset:** tambah/hapus keyword, set kategori atau petunjuk untuk aset yang sedang tampil; simpan pengaturan per niche sebagai preset.
@@ -18,10 +19,10 @@ Aplikasi lokal untuk membuat **judul, deskripsi, 49 keyword, dan kategori** aset
 ## Cara menjalankan
 
 ### Windows — aplikasi desktop (disarankan)
-Unduh dari folder [`releases/v0.7.0`](releases/v0.7.0):
+Unduh dari folder [`releases/v0.8.0`](releases/v0.8.0):
 
-- **`StockMetadataStudio-Setup-0.7.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
-- **`StockMetadataStudio-Portable-0.7.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
+- **`StockMetadataStudio-Setup-0.8.0.exe`** — installer. Tidak butuh hak Administrator; terpasang di `%LOCALAPPDATA%\Programs\Stock Metadata Studio`, membuat shortcut Start Menu (opsional Desktop) dan bisa di-uninstall dari *Settings → Apps*.
+- **`StockMetadataStudio-Portable-0.8.0.zip`** — tanpa instal. Ekstrak, lalu jalankan `StockMetadataStudio.exe` (biarkan `WebView2Loader.dll` di folder yang sama).
 
 Aplikasi terbuka di jendela sendiri. Server internal hanya mendengarkan `127.0.0.1` (port 47821, otomatis geser bila terpakai) dan berhenti saat jendela ditutup. Hanya satu instance yang bisa berjalan.
 

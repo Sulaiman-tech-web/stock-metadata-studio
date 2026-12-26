@@ -10,7 +10,7 @@ mod library;
 
 // The shared core (also compiled to WebAssembly for the web version). Re-exported at the crate
 // root so the desktop-only modules can keep using `crate::models`, `crate::embed`, ...
-use sms_core::{ai, config, embed, export, imaging, local_engine, models, platforms, providers, quality, storage};
+use sms_core::{ai, batch, config, embed, export, imaging, local_engine, models, platforms, providers, quality, storage};
 
 use axum::{
     Json, Router,
@@ -450,6 +450,17 @@ struct AnalyzeRequest {
     options: models::Options,
 }
 
+/// The preview as base64 JPEG for the AI; an error says why there is no preview.
+async fn analysis_image(state: &Shared, uid: &str, preview_px: u32) -> Result<Option<String>, String> {
+    let ready = ensure_preview(state, uid).await;
+    let cache = state.cache.clone();
+    let u = uid.to_string();
+    match blocking(move || cache.analysis_jpeg(&u, preview_px)).await {
+        Ok(Some(jpeg)) => Ok(Some(base64::engine::general_purpose::STANDARD.encode(jpeg))),
+        _ => ready.map(|_| None),
+    }
+}
+
 async fn analyze(State(state): State<Shared>, Json(req): Json<AnalyzeRequest>) -> Response {
     if req.engine != "ai" {
         if req.hint.trim().is_empty() && req.filename.trim().is_empty() {
@@ -466,16 +477,10 @@ async fn analyze(State(state): State<Shared>, Json(req): Json<AnalyzeRequest>) -
     let mut image: Option<(String, String)> = None;
     if let Some(uid) = req.asset_uid.as_deref().filter(|u| !u.is_empty()) {
         // No preview is fine when there is text to work from (the AI then reads text only).
-        if let Err(e) = ensure_preview(&state, uid).await
-            && req.hint.trim().is_empty()
-            && req.filename.trim().is_empty()
-        {
-            return err(StatusCode::BAD_REQUEST, e);
-        }
-        let cache = state.cache.clone();
-        let u = uid.to_string();
-        if let Ok(Some(jpeg)) = blocking(move || cache.analysis_jpeg(&u, preview_px)).await {
-            image = Some(("image/jpeg".into(), base64::engine::general_purpose::STANDARD.encode(jpeg)));
+        match analysis_image(&state, uid, preview_px).await {
+            Err(e) if req.hint.trim().is_empty() && req.filename.trim().is_empty() => return err(StatusCode::BAD_REQUEST, e),
+            Ok(Some(data)) => image = Some(("image/jpeg".into(), data)),
+            _ => {}
         }
     } else if let Some(img) = req.image {
         if !["image/jpeg", "image/png", "image/webp"].contains(&img.mime.as_str()) {
@@ -496,7 +501,76 @@ async fn analyze(State(state): State<Shared>, Json(req): Json<AnalyzeRequest>) -
     let image = image.as_ref().map(|(mime, data)| ai::ImageInput { mime, data_b64: data });
     match ai::generate_with_fallback(&state.http, &chain, image, &req.hint, &req.filename, &req.options).await {
         Ok(meta) => Json(meta).into_response(),
-        Err(e) => (StatusCode::from_u16(ai::http_status(&e)).unwrap_or(StatusCode::BAD_GATEWAY), Json(ai::error_body(&e))).into_response(),
+        Err(e) => ai_err(&e),
+    }
+}
+
+fn ai_err(e: &ai::AiError) -> Response {
+    (StatusCode::from_u16(ai::http_status(e)).unwrap_or(StatusCode::BAD_GATEWAY), Json(ai::error_body(e))).into_response()
+}
+
+// ---------------------------------------------------------------- batch jobs
+
+#[derive(Deserialize)]
+struct BatchSubmit {
+    items: Vec<batch::Item>,
+}
+
+/// Sends as many of the items as fit in one job (`accepted`); the UI submits the rest separately.
+async fn batch_submit(State(state): State<Shared>, Json(req): Json<BatchSubmit>) -> Response {
+    let (r, preview_px) = {
+        let cfg = state.config.read().await;
+        (cfg.resolved(&cfg.provider), cfg.preview_px)
+    };
+    let (mut entries, mut accepted, mut bytes) = (Vec::new(), Vec::new(), 0);
+    for item in req.items.iter().take(batch::MAX_ITEMS) {
+        let image = analysis_image(&state, &item.uid, preview_px).await.ok().flatten();
+        let entry = match batch::entry(&r, item, image.as_deref()) {
+            Ok(e) => e,
+            Err(e) => return ai_err(&e),
+        };
+        if !entries.is_empty() && bytes + entry.len() > batch::max_bytes(&r.provider) {
+            break;
+        }
+        bytes += entry.len() + 1;
+        entries.push(entry);
+        accepted.push(json!({ "uid": item.uid, "has_image": image.is_some() }));
+    }
+    match batch::submit(&state.http, &r, &entries).await {
+        Ok(id) => Json(json!({ "id": id, "provider": r.provider, "model": r.model, "accepted": accepted })).into_response(),
+        Err(e) => ai_err(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct BatchRef {
+    id: String,
+    provider: String,
+    model: String,
+    #[serde(default)]
+    waiting: Vec<batch::Waiting>,
+}
+
+/// The job's own provider and model, with the key saved now.
+async fn batch_target(state: &Shared, b: &BatchRef) -> config::Resolved {
+    let mut r = state.config.read().await.resolved(&b.provider);
+    r.model = b.model.clone();
+    r
+}
+
+async fn batch_check(State(state): State<Shared>, Json(req): Json<BatchRef>) -> Response {
+    let r = batch_target(&state, &req).await;
+    match batch::check(&state.http, &r, &req.id, &req.waiting).await {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => ai_err(&e),
+    }
+}
+
+async fn batch_cancel(State(state): State<Shared>, Json(req): Json<BatchRef>) -> Response {
+    let r = batch_target(&state, &req).await;
+    match batch::cancel(&state.http, &r, &req.id).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => ai_err(&e),
     }
 }
 
@@ -746,6 +820,9 @@ fn build_app(state: Shared) -> Router {
         .route("/api/assets/{uid}/preview", get(asset_preview).post(asset_preview_upload))
         .route("/api/assets/{uid}/source", post(asset_source_upload).layer(DefaultBodyLimit::max(library::MAX_SOURCE_BYTES)))
         .route("/api/assets/{uid}/video", post(asset_video_upload).layer(DefaultBodyLimit::disable()))
+        .route("/api/batch/submit", post(batch_submit).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
+        .route("/api/batch/check", post(batch_check).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
+        .route("/api/batch/cancel", post(batch_cancel))
         .route("/api/analyze", post(analyze))
         .route("/api/quality", post(quality_check).layer(DefaultBodyLimit::max(WORKSPACE_LIMIT)))
         .route("/api/export", post(export_csv).layer(DefaultBodyLimit::max(WORKSPACE_LIMIT)))

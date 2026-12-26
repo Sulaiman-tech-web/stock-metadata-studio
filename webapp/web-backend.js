@@ -418,6 +418,18 @@ async function route(method, url, body) {
       const bytes = rec ? await bytesOf(rec.preview) : undefined;
       return json(JSON.parse(await call(() => core.analyze(configText, JSON.stringify(req), bytes))));
     }
+    case 'POST batch/submit': {
+      const req = await data();
+      const job = new core.BatchJob(configText);
+      for (const item of req.items) {
+        const rec = await idbGet('previews', item.uid);
+        const bytes = rec ? await bytesOf(rec.preview) : undefined;
+        if (!(await call(async () => job.add(JSON.stringify(item), bytes)))) break;
+      }
+      return json(JSON.parse(await call(() => job.send())));
+    }
+    case 'POST batch/check': return json(JSON.parse(await call(async () => core.batch_check(configText, JSON.stringify(await data())))));
+    case 'POST batch/cancel': return json(JSON.parse(await call(async () => core.batch_cancel(configText, JSON.stringify(await data())))));
     case 'POST quality': return json(JSON.parse(await call(async () => core.quality_check(JSON.stringify(await data())))));
     case 'POST export': {
       const f = JSON.parse(await call(async () => core.export_csv(JSON.stringify(await data()))));

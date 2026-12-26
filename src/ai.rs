@@ -31,7 +31,7 @@ pub struct AiError {
 }
 
 impl AiError {
-    fn new(status: Option<u16>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(status: Option<u16>, message: impl Into<String>) -> Self {
         let retryable = matches!(status, None | Some(408 | 429 | 500 | 502 | 503 | 504 | 529));
         Self { status, message: message.into(), retryable, retry_after: None, quota: None }
     }
@@ -273,7 +273,7 @@ fn quota_info(status: u16, body: &Value) -> (Option<Duration>, Quota) {
     (wait, if used_up { Quota::Exhausted } else { Quota::Short })
 }
 
-fn api_error_message(body: &Value, fallback: &str) -> String {
+pub(crate) fn api_error_message(body: &Value, fallback: &str) -> String {
     body.pointer("/error/message")
         .and_then(Value::as_str)
         .or_else(|| body.pointer("/error").and_then(Value::as_str))
@@ -311,12 +311,18 @@ async fn sleep(d: Duration) {
     gloo_timers::future::sleep(d).await;
 }
 
-async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result<Value, AiError> {
+pub(crate) async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result<Value, AiError> {
+    let resp = send_ok(req, provider_label).await?;
+    Ok(resp.json().await.unwrap_or(Value::Null))
+}
+
+/// Sends the request; any non-2xx answer becomes an error that says what to do about it.
+pub(crate) async fn send_ok(req: reqwest::RequestBuilder, provider_label: &str) -> Result<reqwest::Response, AiError> {
     let resp = req.send().await.map_err(|e| AiError::new(None, send_error(&e, provider_label)))?;
     let status = resp.status();
-    let wait = retry_after(resp.headers());
-    let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
+        let wait = retry_after(resp.headers());
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
         let detail = api_error_message(&body, status.canonical_reason().unwrap_or("error"));
         let hint = match status.as_u16() {
             400 if detail.to_lowercase().contains("api key") => " (API key tidak valid)",
@@ -337,7 +343,7 @@ async fn send_json(req: reqwest::RequestBuilder, provider_label: &str) -> Result
         }
         return Err(err);
     }
-    Ok(body)
+    Ok(resp)
 }
 
 /// Read a u64 at a JSON pointer, 0 if absent.
@@ -345,27 +351,30 @@ fn tokens(v: &Value, ptr: &str) -> u64 {
     v.pointer(ptr).and_then(Value::as_u64).unwrap_or(0)
 }
 
-async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
+pub(crate) fn gemini_body(job: &AiJob<'_>, prompt: &str) -> Value {
     let mut parts = Vec::new();
     if let Some(img) = &job.image {
         parts.push(json!({ "inline_data": { "mime_type": img.mime, "data": img.data_b64 } }));
     }
     parts.push(json!({ "text": prompt }));
-    let body = json!({
+    json!({
         "contents": [{ "role": "user", "parts": parts }],
         // Gemini 3+/4 docs advise keeping the default temperature; lowering it can cause loops.
         "generationConfig": { "responseMimeType": "application/json" }
-    });
-    let url = format!(
-        "{}/models/{}:generateContent",
-        job.base_url,
-        job.model.trim()
-    );
-    let v = send_json(client.post(url).header("x-goog-api-key", job.api_key).json(&body), "Gemini").await?;
+    })
+}
+
+async fn call_gemini(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
+    let url = format!("{}/models/{}:generateContent", job.base_url, job.model.trim());
+    let req = client.post(url).header("x-goog-api-key", job.api_key).json(&gemini_body(job, prompt));
+    gemini_reply(&send_json(req, "Gemini").await?)
+}
+
+pub(crate) fn gemini_reply(v: &Value) -> Result<(String, Usage), AiError> {
     // Thinking tokens are billed as output.
     let usage = Usage {
-        input_tokens: tokens(&v, "/usageMetadata/promptTokenCount"),
-        output_tokens: tokens(&v, "/usageMetadata/candidatesTokenCount") + tokens(&v, "/usageMetadata/thoughtsTokenCount"),
+        input_tokens: tokens(v, "/usageMetadata/promptTokenCount"),
+        output_tokens: tokens(v, "/usageMetadata/candidatesTokenCount") + tokens(v, "/usageMetadata/thoughtsTokenCount"),
     };
     if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
         return Err(AiError::fatal(format!("Gemini menolak konten ({reason}).")));
@@ -447,7 +456,7 @@ pub async fn list_gemini_models(client: &reqwest::Client, base_url: &str, api_ke
 
 /// Reasoning models that think at medium/high effort unless told otherwise. Metadata is a simple
 /// task, so ask for low: fewer billed tokens and a faster answer.
-fn wants_low_effort(provider: &str, model: &str) -> bool {
+pub(crate) fn wants_low_effort(provider: &str, model: &str) -> bool {
     match provider {
         "openai" => model.starts_with("gpt-6"),
         "mistral" => model.starts_with("mistral-large-4"),
@@ -455,7 +464,7 @@ fn wants_low_effort(provider: &str, model: &str) -> bool {
     }
 }
 
-fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bool, low_effort: bool) -> Value {
+pub(crate) fn openai_body(job: &AiJob<'_>, spec: &ProviderSpec, prompt: &str, json_mode: bool, low_effort: bool) -> Value {
     let mut content = vec![json!({ "type": "text", "text": prompt })];
     if let Some(img) = &job.image {
         let mut image_url = json!({ "url": format!("data:{};base64,{}", img.mime, img.data_b64) });
@@ -523,11 +532,15 @@ async fn call_openai_compat(client: &reqwest::Client, job: &AiJob<'_>, spec: &Pr
             other => break other?,
         }
     };
+    openai_reply(&v, spec)
+}
+
+pub(crate) fn openai_reply(v: &Value, spec: &ProviderSpec) -> Result<(String, Usage), AiError> {
     if let Some(refusal) = v.pointer("/choices/0/message/refusal").and_then(Value::as_str).filter(|r| !r.is_empty()) {
         return Err(AiError::fatal(format!("{} menolak: {refusal}", spec.label)));
     }
-    let usage = Usage { input_tokens: tokens(&v, "/usage/prompt_tokens"), output_tokens: tokens(&v, "/usage/completion_tokens") };
-    match openai_text(&v) {
+    let usage = Usage { input_tokens: tokens(v, "/usage/prompt_tokens"), output_tokens: tokens(v, "/usage/completion_tokens") };
+    match openai_text(v) {
         Some(t) => Ok((t, usage)),
         None => {
             let reason = v.pointer("/choices/0/finish_reason").and_then(Value::as_str).unwrap_or("kosong");
@@ -587,7 +600,7 @@ pub async fn list_models(client: &reqwest::Client, provider: &str, base_url: &st
 
 /// Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
 /// Headers every Claude request needs.
-fn anthropic_headers(req: reqwest::RequestBuilder, api_key: &str) -> reqwest::RequestBuilder {
+pub(crate) fn anthropic_headers(req: reqwest::RequestBuilder, api_key: &str) -> reqwest::RequestBuilder {
     let req = req.header("x-api-key", api_key).header("anthropic-version", "2026-10-21");
     // Anthropic only answers browser requests that opt in (the key is the user's own).
     if cfg!(target_arch = "wasm32") { req.header("anthropic-dangerous-direct-browser-access", "true") } else { req }
@@ -616,8 +629,7 @@ fn anthropic_supports_fallbacks(model: &str) -> bool {
     ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"].contains(&model)
 }
 
-async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
-    let model = job.model.trim();
+pub(crate) fn anthropic_body(job: &AiJob<'_>, prompt: &str) -> Value {
     let mut content = Vec::new();
     if let Some(img) = &job.image {
         content.push(json!({
@@ -626,22 +638,29 @@ async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str)
         }));
     }
     content.push(json!({ "type": "text", "text": prompt }));
-    let mut body = json!({
-        "model": model,
+    json!({
+        "model": job.model.trim(),
         "max_tokens": 4000,
         // Metadata extraction is a simple task: low effort keeps latency and cost down.
         "output_config": { "effort": "low", "format": { "type": "json_schema", "schema": output_schema() } },
         "messages": [{ "role": "user", "content": content }]
-    });
+    })
+}
+
+async fn call_anthropic(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> Result<(String, Usage), AiError> {
+    let mut body = anthropic_body(job, prompt);
     let mut req = anthropic_headers(client.post(format!("{}/messages", job.base_url)), job.api_key);
-    if anthropic_supports_fallbacks(model) {
+    if anthropic_supports_fallbacks(job.model.trim()) {
         body["fallbacks"] = json!("default");
         req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
     }
-    let v = send_json(req.json(&body), "Claude").await?;
+    anthropic_reply(&send_json(req.json(&body), "Claude").await?)
+}
+
+pub(crate) fn anthropic_reply(v: &Value) -> Result<(String, Usage), AiError> {
     let usage = Usage {
-        input_tokens: tokens(&v, "/usage/input_tokens") + tokens(&v, "/usage/cache_read_input_tokens") + tokens(&v, "/usage/cache_creation_input_tokens"),
-        output_tokens: tokens(&v, "/usage/output_tokens"),
+        input_tokens: tokens(v, "/usage/input_tokens") + tokens(v, "/usage/cache_read_input_tokens") + tokens(v, "/usage/cache_creation_input_tokens"),
+        output_tokens: tokens(v, "/usage/output_tokens"),
     };
     match v.get("stop_reason").and_then(Value::as_str) {
         Some("refusal") => {
@@ -683,16 +702,7 @@ async fn call_once(client: &reqwest::Client, job: &AiJob<'_>, prompt: &str) -> R
 /// Call the provider with up to 3 attempts (exponential backoff, honours Retry-After). Rate limits
 /// are returned at once: retrying here would spend more of the same quota, so the caller waits.
 pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metadata, AiError> {
-    let spec = providers::spec(job.provider);
-    if spec.key_required && job.api_key.is_empty() {
-        return Err(AiError::fatal(format!("API key {} belum diisi. Buka Pengaturan AI atau pilih mesin Lokal.", spec.label)));
-    }
-    if job.base_url.is_empty() {
-        return Err(AiError::fatal(format!("Alamat endpoint {} belum diisi di Pengaturan AI.", spec.label)));
-    }
-    if !providers::valid_model(spec, job.model) {
-        return Err(AiError::fatal(format!("Nama model {} tidak valid.", spec.label)));
-    }
+    check_ready(job)?;
     let prompt = build_prompt(job);
     let mut attempt = 0u32;
     // Every attempt that reached the model is billed, including ones whose JSON was unusable.
@@ -708,15 +718,7 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
         };
         match result {
             Ok((title, description, keywords, category)) => {
-                let mut warnings = Vec::new();
-                if job.image.is_none() {
-                    warnings.push(if job.options.is_id() {
-                        "AI hanya membaca teks (tanpa gambar). Periksa akurasi.".to_string()
-                    } else {
-                        "AI used text only (no image). Check accuracy.".to_string()
-                    });
-                }
-                let mut meta = sanitize(&title, &description, keywords, category, job.options, job.provider, job.model, warnings);
+                let mut meta = finish((title, description, keywords, category), job.image.is_some(), job.options, job.provider, job.model);
                 meta.usage = spent;
                 return Ok(meta);
             }
@@ -727,6 +729,42 @@ pub async fn generate(client: &reqwest::Client, job: &AiJob<'_>) -> Result<Metad
             Err(err) => return Err(err),
         }
     }
+}
+
+type Draft = (String, String, Vec<String>, u8);
+
+fn finish((title, description, keywords, category): Draft, has_image: bool, options: &Options, provider: &str, model: &str) -> Metadata {
+    let mut warnings = Vec::new();
+    if !has_image {
+        warnings.push(if options.is_id() {
+            "AI hanya membaca teks (tanpa gambar). Periksa akurasi.".to_string()
+        } else {
+            "AI used text only (no image). Check accuracy.".to_string()
+        });
+    }
+    sanitize(&title, &description, keywords, category, options, provider, model, warnings)
+}
+
+/// Metadata from one stored reply (batch results). Unusable text still reports what it cost.
+pub(crate) fn metadata_from(text: &str, usage: Usage, has_image: bool, options: &Options, provider: &str, model: &str) -> Result<Metadata, AiError> {
+    let mut meta = finish(parse_draft(text)?, has_image, options, provider, model);
+    meta.usage = usage;
+    Ok(meta)
+}
+
+/// Key, endpoint and model are filled in, before anything is sent.
+pub(crate) fn check_ready(job: &AiJob<'_>) -> Result<(), AiError> {
+    let spec = providers::spec(job.provider);
+    if spec.key_required && job.api_key.is_empty() {
+        return Err(AiError::fatal(format!("API key {} belum diisi. Buka Pengaturan AI atau pilih mesin Lokal.", spec.label)));
+    }
+    if job.base_url.is_empty() {
+        return Err(AiError::fatal(format!("Alamat endpoint {} belum diisi di Pengaturan AI.", spec.label)));
+    }
+    if !providers::valid_model(spec, job.model) {
+        return Err(AiError::fatal(format!("Nama model {} tidak valid.", spec.label)));
+    }
+    Ok(())
 }
 
 /// Errors after which another provider may succeed: rate limits, outages, network problems,
