@@ -316,6 +316,16 @@ pub(crate) async fn send_json(req: reqwest::RequestBuilder, provider_label: &str
     Ok(resp.json().await.unwrap_or(Value::Null))
 }
 
+/// Google answers a wrong "AIza…" key with 400 and a wrong "AQ.…" key with 401.
+fn key_rejected(status: u16, detail: &str) -> bool {
+    status == 401 || (status == 400 && detail.to_lowercase().contains("api key"))
+}
+
+fn key_help(provider_label: &str, status: u16, detail: &str) -> String {
+    let source = if provider_label.contains("Gemini") { "di aistudio.google.com/apikey" } else { "di situs penyedia" };
+    format!("{provider_label}: API key ditolak. Buat key baru {source}, salin dengan tombol Copy, lalu tempel di Pengaturan AI dan klik Tes koneksi. (Kode {status}: {detail})")
+}
+
 /// Sends the request; any non-2xx answer becomes an error that says what to do about it.
 pub(crate) async fn send_ok(req: reqwest::RequestBuilder, provider_label: &str) -> Result<reqwest::Response, AiError> {
     let resp = req.send().await.map_err(|e| AiError::new(None, send_error(&e, provider_label)))?;
@@ -324,9 +334,12 @@ pub(crate) async fn send_ok(req: reqwest::RequestBuilder, provider_label: &str) 
         let wait = retry_after(resp.headers());
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         let detail = api_error_message(&body, status.canonical_reason().unwrap_or("error"));
+        if key_rejected(status.as_u16(), &detail) {
+            // Always 401, so the fallback provider takes over whichever code the provider used.
+            return Err(AiError::new(Some(401), key_help(provider_label, status.as_u16(), &detail)));
+        }
         let hint = match status.as_u16() {
-            400 if detail.to_lowercase().contains("api key") => " (API key tidak valid)",
-            401 | 403 => " (API key salah atau tidak punya akses ke model ini)",
+            403 => " (API key salah atau tidak punya akses ke model ini)",
             404 => " (nama model tidak ditemukan — periksa di Pengaturan)",
             _ => "",
         };
@@ -1003,6 +1016,17 @@ mod tests {
         assert_eq!(gemini_version("gemini-3.8-flash"), 3.8);
         assert_eq!(gemini_version("gemini-4-hydrogen"), 4.0);
         assert_eq!(gemini_version("gemini-exp-1206"), 0.0);
+    }
+
+    #[test]
+    fn rejected_keys_are_recognised() {
+        let google = "API key not valid. Please pass a valid API key.";
+        assert!(key_rejected(400, google) && key_rejected(401, google) && key_rejected(401, "Unauthorized"));
+        assert!(!key_rejected(400, "Invalid JSON payload") && !key_rejected(403, google) && !key_rejected(429, google));
+        assert!(key_help("Google Gemini", 401, google).contains("aistudio.google.com/apikey"));
+        assert!(key_help("OpenAI", 401, "x").contains("situs penyedia"));
+        // The fallback provider takes over.
+        assert!(should_fall_back(&AiError::new(Some(401), "x")));
     }
 
     #[test]
