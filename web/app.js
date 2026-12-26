@@ -69,6 +69,7 @@ const EXTRA_FORMATS = [{ id: 'generic', label: 'Semua kolom (Excel)' }, { id: 'c
 
 let items = [];
 let presets = [];
+let batches = []; // jobs at a provider: {id, provider, model, at, done, cancelling, note, items: [{uid, has_image, options}]}
 let sales = []; // imported reports: {name, kind: 'sales' | 'catalog', assets: [{t, f, k, n}]}
 let selected = null;
 let categories = [], platforms = [];
@@ -125,7 +126,7 @@ function slimItem(i) {
   const { retries, ...rest } = i;
   return { ...rest, status: rest.status === 'working' ? 'pending' : rest.status };
 }
-function workspaceDoc() { return { version: 3, items: items.map(slimItem), opts, presets, sales: sales.map(({ name, kind, assets }) => ({ name, kind, assets })) }; }
+function workspaceDoc() { return { version: 3, items: items.map(slimItem), opts, presets, batches, sales: sales.map(({ name, kind, assets }) => ({ name, kind, assets })) }; }
 function persist() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 500); }
 async function flush() {
   if (saving) { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); return; }
@@ -140,6 +141,8 @@ async function restore() {
   if (Array.isArray(doc.items)) {
     items = doc.items.filter(i => i && i.uid);
     presets = Array.isArray(doc.presets) ? doc.presets : [];
+    batches = Array.isArray(doc.batches) ? doc.batches.filter(b => b && b.id && Array.isArray(b.items)) : [];
+    for (const i of items) if (i.status === 'batch' && !batches.some(b => b.id === i.batch)) leaveBatch(i);
     sales = Array.isArray(doc.sales) ? doc.sales.filter(s => s && Array.isArray(s.assets)) : [];
     Object.assign(opts, doc.opts || {});
     return false;
@@ -438,30 +441,33 @@ function requestOptions(item) {
     ...bestSellerOptions(item),
   };
 }
-function addUsage(item, meta) {
+const hintFor = (item) => [opts.hintTemplate, item.hint].map(s => (s || '').trim()).filter(Boolean).join('. ');
+function addUsage(item, meta, key) {
   const u = meta.usage || {};
   if (!u.input_tokens && !u.output_tokens) return;
-  const key = meta.model || meta.engine;
   const slot = item.usage[key] || (item.usage[key] = { i: 0, o: 0 });
   slot.i += u.input_tokens || 0; slot.o += u.output_tokens || 0;
+}
+/** Takes over the AI's answer, with our own warnings about what the AI could not see. */
+function adoptMeta(item, meta, usageKey) {
+  if (meta.engine !== 'local' && !item.hasPreview && (item.hadImage || item.source !== 'text')) {
+    // One specific warning instead of the server's generic "text only" line plus ours.
+    meta.warnings = meta.warnings.filter(w => !/text only|hanya membaca teks/i.test(w));
+    meta.warnings.unshift(noPreviewReason(item));
+  } else if (meta.engine !== 'local' && item.previewFrom === 'embedded') {
+    meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : WEB ? ' atau pakai aplikasi desktop dengan Ghostscript agar file vektor dirender penuh' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
+  }
+  if (copiesBestSeller(item, meta)) meta.warnings.push('Judul ini sama dengan judul aset terlaris Anda. Ubah agar tidak dianggap konten kembar.');
+  addUsage(item, meta, usageKey);
+  item.meta = meta; item.status = 'done'; item.reviewed = null;
 }
 /** @returns {outcome: 'ok' | 'error' | 'rate', error} */
 async function processItem(item) {
   item.status = 'working'; item.error = ''; renderQueueItem(item); if (item.uid === selected) renderEditor();
   let outcome = 'ok', error = null;
   try {
-    const hint = [opts.hintTemplate, item.hint].map(s => (s || '').trim()).filter(Boolean).join('. ');
-    const meta = await api('/api/analyze', { filename: item.filename, hint, asset_uid: item.hasPreview ? item.uid : null, engine: opts.engine, options: requestOptions(item) });
-    if (opts.engine === 'ai' && !item.hasPreview && (item.hadImage || item.source !== 'text')) {
-      // One specific warning instead of the server's generic "text only" line plus ours.
-      meta.warnings = meta.warnings.filter(w => !/text only|hanya membaca teks/i.test(w));
-      meta.warnings.unshift(noPreviewReason(item));
-    } else if (opts.engine === 'ai' && item.previewFrom === 'embedded') {
-      meta.warnings.unshift(`AI melihat thumbnail yang tersemat di file vektor (resolusi rendah). Untuk hasil lebih akurat, sertakan JPG pratinjau bernama sama${settings?.ghostscript ? '' : WEB ? ' atau pakai aplikasi desktop dengan Ghostscript agar file vektor dirender penuh' : ' atau pasang Ghostscript (gratis) agar file vektor dirender penuh'}.`);
-    }
-    if (copiesBestSeller(item, meta)) meta.warnings.push('Judul ini sama dengan judul aset terlaris Anda. Ubah agar tidak dianggap konten kembar.');
-    addUsage(item, meta);
-    item.meta = meta; item.status = 'done'; item.reviewed = null;
+    const meta = await api('/api/analyze', { filename: item.filename, hint: hintFor(item), asset_uid: item.hasPreview ? item.uid : null, engine: opts.engine, options: requestOptions(item) });
+    adoptMeta(item, meta, meta.model || meta.engine);
     quickQc(item);
   } catch (e) {
     error = e;
@@ -486,6 +492,7 @@ function noPreviewReason(item) {
 /** `wanted` lets a caller take an asset back before its turn comes. */
 async function run(targets, wanted = () => true) {
   if (running) return;
+  targets = targets.filter(i => i.status !== 'batch'); // already paid for: its result is on the way
   if (!targets.length) return notify('Tidak ada aset yang perlu diproses. Tambahkan aset atau pilih "Ulangi yang tampil".', 'info');
   if (opts.engine === 'ai' && settings && !settings.providers[settings.provider].usable) { openSettings(); return notify('Lengkapi API key / endpoint dulu, atau pilih mesin Lokal.', 'error'); }
   running = true; stopRequested = false; setRunning(true); learnedCache = null; // the queue may know more titles now
@@ -589,7 +596,11 @@ function setRunning(on) {
 }
 
 // ------------------------------------------------------------------ usage & cost
-function priceOf(model) { return settings?.prices?.[model] || null; }
+const BATCH_SUFFIX = ' · batch'; // batch tokens are counted apart: they cost half
+function priceOf(key) {
+  const half = key.endsWith(BATCH_SUFFIX), p = settings?.prices?.[half ? key.slice(0, -BATCH_SUFFIX.length) : key];
+  return p ? (half ? { input: p.input / 2, output: p.output / 2 } : p) : null;
+}
 function usageTotals() {
   let i = 0, o = 0, cost = 0, priced = true;
   for (const it of items) for (const [model, u] of Object.entries(it.usage || {})) {
@@ -605,7 +616,7 @@ function renderUsage() {
   $('#usagePill').title = `Input ${t.i.toLocaleString('id')} · output ${t.o.toLocaleString('id')} token (dari respons API).${t.priced ? '' : ' Sebagian model belum diberi harga di Pengaturan.'}`;
 }
 function updateEstimate() {
-  renderUsage();
+  renderUsage(); renderBatches();
   const box = $('#estimate'); const n = running ? 0 : pendingItems().length;
   if (!n) { box.textContent = ''; return; }
   if (opts.engine === 'local') { box.textContent = `Mesin lokal: gratis, tanpa token.`; return; }
@@ -672,7 +683,7 @@ function renderQc() {
 }
 
 // ------------------------------------------------------------------ rendering: queue
-const STATUS = { pending: ['Belum diproses', 'b-pending'], working: ['Proses', 'b-working'], done: ['Selesai', 'b-done'], error: ['Gagal', 'b-error'] };
+const STATUS = { pending: ['Belum diproses', 'b-pending'], working: ['Proses', 'b-working'], done: ['Selesai', 'b-done'], error: ['Gagal', 'b-error'], batch: ['Menunggu batch', 'b-working'] };
 function thumbEl(item, cls = 'thumb') {
   const fallback = () => el('div', { class: cls, text: (extOf(item.filename) || 'TXT').toUpperCase() });
   const src = item.hasPreview ? thumbUrl(item) : null;
@@ -686,6 +697,7 @@ function visibleItems() {
   return items.filter(i => {
     if (f === 'pending' && i.status !== 'pending') return false;
     if (f === 'error' && i.status !== 'error') return false;
+    if (f === 'batch' && i.status !== 'batch') return false;
     if (f === 'done' && i.status !== 'done') return false;
     if (f === 'folder' && i.source !== 'folder') return false;
     if (f === 'attention' && !needsReview(i)) return false;
@@ -743,7 +755,7 @@ function renderEditor() {
   $('#edEngine').textContent = spent ? `${by} · token: ${spent}` : by;
   const idx = items.indexOf(item); $('#edPos').textContent = `${idx + 1} dari ${items.length}`;
   $('#prevBtn').disabled = idx <= 0; $('#nextBtn').disabled = idx >= items.length - 1;
-  $('#edRegen').disabled = running;
+  $('#edRegen').disabled = running || item.status === 'batch';
   renderChips(); updateCounters(); renderQc();
 }
 function setVal(sel, v) { const n = $(sel); if (document.activeElement !== n) n.value = v ?? ''; }
@@ -864,11 +876,97 @@ async function embedFiles() {
   finally { b.disabled = false; renderEditor(); }
 }
 
+// ------------------------------------------------------------------ batch jobs
+// Half price, but the provider takes its time (up to 24 hours). The job ids are saved with the
+// workspace, so the app can be closed: results are collected the next time it is open.
+const BATCH_PROVIDERS = ['gemini', 'openai', 'anthropic'];
+const batchReady = () => opts.engine === 'ai' && BATCH_PROVIDERS.includes(settings?.provider);
+let batchTimer = null, checking = false;
+function leaveBatch(item) { item.status = item.meta ? 'done' : 'pending'; delete item.batch; }
+const waitingFor = (job) => { const byUid = new Map(items.map(i => [i.uid, i])); return job.items.filter(w => { const i = byUid.get(w.uid); return i?.status === 'batch' && i.batch === job.id; }); };
+
+async function submitBatch() {
+  let rest = pendingItems(); if (running || !rest.length) return;
+  if (!settings.providers[settings.provider].usable) { openSettings(); return notify('Lengkapi API key dulu.', 'error'); }
+  const label = provLabel(settings.provider), total = rest.length;
+  if (!confirm(`Kirim ${total} aset sebagai batch ke ${label}?\n\n• Harga token sekitar setengah dari harga biasa.\n• Hasil datang belakangan: sering dalam 1 jam, paling lama 24 jam.\n• Aplikasi boleh ditutup. Hasil diambil saat dibuka lagi.\n• Aset yang sudah diproses tetap ditagih walau batch dibatalkan.\n\nPenyedia cadangan tidak dipakai untuk batch.`)) return;
+  running = true; stopRequested = false; setRunning(true); learnedCache = null;
+  let sent = 0, failure = null;
+  while (rest.length && !stopRequested) {
+    notify(`Mengirim batch ke ${label}: ${sent}/${total} aset. Jangan tutup aplikasi sampai selesai terkirim…`, 'info');
+    const part = rest.slice(0, 500).map(item => ({ uid: item.uid, filename: item.filename, hint: hintFor(item), options: requestOptions(item) }));
+    try {
+      const r = await api('/api/batch/submit', { items: part });
+      const optionsOf = new Map(part.map(p => [p.uid, p.options])), accepted = new Map(r.accepted.map(a => [a.uid, a]));
+      // The result only needs the limits, not the best-seller examples that went into the prompt.
+      batches.push({ id: r.id, provider: r.provider, model: r.model, at: Date.now(), done: 0, items: r.accepted.map(a => ({ ...a, options: { ...optionsOf.get(a.uid), best_titles: [], best_keywords: [] } })) });
+      for (const i of items) if (accepted.has(i.uid)) { i.status = 'batch'; i.batch = r.id; i.error = ''; }
+      sent += accepted.size; rest = rest.filter(i => !accepted.has(i.uid));
+      persist(); await flush(); // a job that is not saved would be paid for and never collected
+    } catch (e) { failure = e; break; }
+  }
+  running = false; setRunning(false); renderQueue(); renderEditor();
+  if (failure) notify(`${sent ? `${sent} aset terkirim. ` : ''}${total - sent} aset gagal dikirim dan tetap di antrean: ${failure.message}`, 'error');
+  else notify(`${sent} aset terkirim ke ${label}. Hasilnya diambil otomatis selama aplikasi terbuka, atau saat dibuka lagi.`);
+  scheduleBatchCheck(); reviewPump();
+}
+function scheduleBatchCheck() { clearTimeout(batchTimer); if (batches.length) batchTimer = setTimeout(checkBatches, 60000); }
+async function checkBatches() {
+  if (checking) return;
+  checking = true; renderBatches(); let collected = 0, failed = 0, back = 0; const trouble = [];
+  for (const job of [...batches]) {
+    const waiting = waitingFor(job);
+    if (!waiting.length) { batches = batches.filter(b => b !== job); continue; } // removed or redone by hand
+    let r;
+    try { r = await api('/api/batch/check', { id: job.id, provider: job.provider, model: job.model, waiting }); }
+    catch (e) { job.note = e.message; continue; }
+    job.note = ''; job.done = r.done;
+    if (r.state === 'running') continue;
+    // Looked up again: the user may have edited or removed assets while the request ran.
+    const byUid = new Map(items.map(i => [i.uid, i])); const mine = (uid) => { const i = byUid.get(uid); return i?.status === 'batch' && i.batch === job.id ? i : null; };
+    for (const res of r.results) {
+      const item = mine(res.uid); if (!item) continue;
+      delete item.batch;
+      if (res.meta) { adoptMeta(item, res.meta, job.model + BATCH_SUFFIX); collected++; }
+      else { item.status = 'error'; item.error = res.error; if (res.usage) addUsage(item, { usage: res.usage }, job.model + BATCH_SUFFIX); failed++; }
+    }
+    for (const w of waiting) { const item = mine(w.uid); if (item) { leaveBatch(item); back++; } }
+    if (r.state === 'failed') trouble.push(`${provLabel(job.provider)}: ${r.message}`);
+    batches = batches.filter(b => b !== job);
+  }
+  checking = false; persist(); renderBatches();
+  if (collected || failed || back) {
+    renderQueue(); if (!review.on) renderEditor();
+    if (collected && !running) await fullQc(true);
+    const parts = [collected && `${collected} aset selesai`, failed && `${failed} gagal`, back && `${back} belum diproses dan kembali ke antrean`].filter(Boolean).join(' · ');
+    notify(`Hasil batch: ${parts}.${trouble.length ? ` ${trouble.join(' · ')}` : ''}`, failed || back ? 'error' : 'success');
+  }
+  scheduleBatchCheck();
+}
+async function cancelBatch(job) {
+  if (!confirm(`Batalkan batch ${provLabel(job.provider)} (${job.items.length} aset)? Aset yang sudah diproses tetap ditagih dan hasilnya tetap diambil.`)) return;
+  try { await api('/api/batch/cancel', { id: job.id, provider: job.provider, model: job.model }); job.cancelling = true; persist(); renderBatches(); checkBatches(); }
+  catch (e) {
+    if (!confirm(`Batch tidak bisa dibatalkan di penyedia: ${e.message}\n\nLepaskan asetnya saja? Aset kembali ke antrean dan hasil batch ini tidak akan diambil, walau tetap bisa ditagih.`)) return;
+    for (const w of waitingFor(job)) leaveBatch(items.find(i => i.uid === w.uid));
+    batches = batches.filter(b => b !== job); persist(); renderQueue(); renderEditor();
+  }
+}
+function renderBatches() {
+  const n = pendingItems().length, b = $('#batchBtn');
+  b.classList.toggle('hidden', !batchReady() || running); b.disabled = !n; b.textContent = n ? `🌙 Kirim ${n} aset sebagai batch (±50% lebih murah)` : '🌙 Kirim sebagai batch (±50% lebih murah)';
+  $('#batchList').replaceChildren(...batches.map(job => el('div', { class: 'batch-job' },
+    el('div', {}, el('b', { text: `🌙 ${provLabel(job.provider)} · ${job.items.length} aset` }),
+      el('span', { class: 'meta-line', text: ` dikirim ${new Date(job.at).toLocaleString('id', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${job.cancelling ? 'membatalkan…' : job.done ? `${job.done} diproses` : 'menunggu penyedia'}` }),
+      ...(job.note ? [el('p', { class: 'hint', text: `⚠ Belum bisa dicek: ${job.note}` })] : [])),
+    el('span', {}, el('button', { class: 'linkbtn', type: 'button', disabled: checking ? '' : null, text: checking ? 'Mengecek…' : 'Cek sekarang', onclick: checkBatches }), ...(job.cancelling ? [] : [document.createTextNode(' · '), el('button', { class: 'linkbtn', type: 'button', text: 'Batalkan', onclick: () => cancelBatch(job) })])))));
+}
+
 // ------------------------------------------------------------------ quick review
 // Walks through finished assets, riskiest first, from the keyboard. The score only knows the
 // platform's rules, so assets the AI could not see properly are included whatever their score.
 const review = { on: false, scope: 'need', list: [], pos: 0, undo: [], waiting: new Set(), approved: 0, url: null, shown: '' };
-const reviewable = (i) => !!i.meta && i.status !== 'working';
+const reviewable = (i) => !!i.meta && i.status !== 'working' && i.status !== 'batch';
 const blindAi = (i) => /^(AI hanya membaca|AI melihat thumbnail|AI used text only)/.test(i.meta?.warnings?.[0] || '');
 const errorCodes = (i) => (i.qc?.issues || []).filter(x => x.level === 'error').map(x => `${i.qc.platform}/${x.code}`);
 /** Approval covers the errors seen at that moment; a new one (edit, other platform) reopens the asset. */
@@ -1370,6 +1468,7 @@ function wire() {
   $$('[data-close]').forEach(b => b.addEventListener('click', closeModals));
   $$('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
   wireReview(); wireSales();
+  $('#batchBtn').addEventListener('click', submitBatch);
   $('#bulkOpen').addEventListener('click', openBulk); $('#bulkApply').addEventListener('click', applyBulk);
   $('#customEdit').addEventListener('click', () => { $('#customCols').value = opts.customColumns; $('#customDelim').value = opts.customDelim; $('#customBom').checked = !!opts.customBom; openModal('#customModal'); });
   $('#customSave').addEventListener('click', () => { opts.customColumns = $('#customCols').value; opts.customDelim = $('#customDelim').value; opts.customBom = $('#customBom').checked; persist(); closeModals(); notify(`Template kustom disimpan (${parseCustomColumns().length} kolom).`); });
@@ -1429,6 +1528,7 @@ async function init() {
   wire(); onOptsChanged();
   renderAll();
   if (!settings.providers[settings.provider].usable && opts.engine === 'ai' && !localStorage.getItem('sms.v2.seenSettings')) { localStorage.setItem('sms.v2.seenSettings', '1'); setTimeout(openSettings, 300); }
+  if (batches.length) checkBatches();
   if (migrated) notify(`${items.length} aset dari versi sebelumnya dipindahkan ke penyimpanan baru. Pratinjau lama tidak tersimpan — seret ulang file bila ingin AI menganalisis gambarnya.`, 'info');
   if (items.some(i => i.source === 'folder' && ((i.hasPreview && !i.dhash) || (i.needsBrowserPreview && !i.hasPreview)))) prepareFolderPreviews();
 }

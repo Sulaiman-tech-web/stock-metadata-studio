@@ -12,7 +12,7 @@
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sms_core::{ai, config, embed, export, imaging, local_engine, models, platforms, providers, quality, storage};
+use sms_core::{ai, batch, config, embed, export, imaging, local_engine, models, platforms, providers, quality, storage};
 use wasm_bindgen::prelude::*;
 
 fn fail(status: u16, message: impl Into<String>) -> JsValue {
@@ -99,12 +99,82 @@ pub async fn analyze(cfg: String, request: String, preview: Option<Vec<u8>>) -> 
     let image = image_b64.as_deref().map(|data| ai::ImageInput { mime: "image/jpeg", data_b64: data });
     match ai::generate_with_fallback(&http(), &cfg.chain(), image, &req.hint, &req.filename, &req.options).await {
         Ok(meta) => Ok(serde_json::to_string(&meta).unwrap_or_default()),
-        Err(e) => {
-            let mut body = ai::error_body(&e);
-            body["status"] = json!(ai::http_status(&e));
-            Err(JsValue::from_str(&body.to_string()))
-        }
+        Err(e) => Err(ai_fail(&e)),
     }
+}
+
+fn ai_fail(e: &ai::AiError) -> JsValue {
+    let mut body = ai::error_body(e);
+    body["status"] = json!(ai::http_status(e));
+    JsValue::from_str(&body.to_string())
+}
+
+/// Builds one batch job. The page adds assets one by one, so their previews never sit in memory
+/// together.
+#[wasm_bindgen]
+pub struct BatchJob {
+    r: config::Resolved,
+    preview_px: u32,
+    entries: Vec<String>,
+    accepted: Vec<Value>,
+    bytes: usize,
+}
+
+#[wasm_bindgen]
+impl BatchJob {
+    #[wasm_bindgen(constructor)]
+    pub fn new(cfg: &str) -> BatchJob {
+        let cfg = load_config(cfg);
+        BatchJob { r: cfg.resolved(&cfg.provider), preview_px: cfg.preview_px, entries: Vec::new(), accepted: Vec::new(), bytes: 0 }
+    }
+
+    /// False when the job is full: send it and put this asset in the next one.
+    pub fn add(&mut self, item: &str, preview: Option<Vec<u8>>) -> Result<bool, JsValue> {
+        let item: batch::Item = parse(item)?;
+        let image = preview.and_then(|p| imaging::analysis_jpeg(&p, self.preview_px)).map(|j| base64::engine::general_purpose::STANDARD.encode(j));
+        let entry = batch::entry(&self.r, &item, image.as_deref()).map_err(|e| ai_fail(&e))?;
+        if self.entries.len() >= batch::MAX_ITEMS || (!self.entries.is_empty() && self.bytes + entry.len() > batch::max_bytes(&self.r.provider)) {
+            return Ok(false);
+        }
+        self.bytes += entry.len() + 1;
+        self.entries.push(entry);
+        self.accepted.push(json!({ "uid": item.uid, "has_image": image.is_some() }));
+        Ok(true)
+    }
+
+    pub async fn send(self) -> Result<String, JsValue> {
+        let id = batch::submit(&http(), &self.r, &self.entries).await.map_err(|e| ai_fail(&e))?;
+        Ok(json!({ "id": id, "provider": self.r.provider, "model": self.r.model, "accepted": self.accepted }).to_string())
+    }
+}
+
+#[derive(Deserialize)]
+struct BatchRef {
+    id: String,
+    provider: String,
+    model: String,
+    #[serde(default)]
+    waiting: Vec<batch::Waiting>,
+}
+
+fn batch_target(cfg: &str, b: &BatchRef) -> config::Resolved {
+    let mut r = load_config(cfg).resolved(&b.provider);
+    r.model = b.model.clone();
+    r
+}
+
+#[wasm_bindgen]
+pub async fn batch_check(cfg: String, request: String) -> Result<String, JsValue> {
+    let req: BatchRef = parse(&request)?;
+    let status = batch::check(&http(), &batch_target(&cfg, &req), &req.id, &req.waiting).await.map_err(|e| ai_fail(&e))?;
+    Ok(serde_json::to_string(&status).unwrap_or_default())
+}
+
+#[wasm_bindgen]
+pub async fn batch_cancel(cfg: String, request: String) -> Result<String, JsValue> {
+    let req: BatchRef = parse(&request)?;
+    batch::cancel(&http(), &batch_target(&cfg, &req), &req.id).await.map_err(|e| ai_fail(&e))?;
+    Ok(json!({ "ok": true }).to_string())
 }
 
 /// Text-only request to the primary provider (settings dialog "Tes koneksi").

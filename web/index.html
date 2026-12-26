@@ -83,6 +83,8 @@
             <button class="btn primary" id="runBtn" type="button">Generate metadata ↗</button>
             <button class="btn hidden" id="stopBtn" type="button">■ Stop</button>
           </div>
+          <button class="btn hidden" id="batchBtn" type="button" style="width:100%;margin-top:8px" title="Untuk banyak aset yang tidak mendesak. Hasil datang dalam 24 jam."></button>
+          <div id="batchList"></div>
           <div class="progress" id="progress"><i id="progressBar"></i></div>
           <div class="estimate" id="estimate"></div>
           <div class="notice" id="notice" role="status" aria-live="polite"></div>
@@ -91,7 +93,7 @@
       <div class="queue-head"><span><b id="qCount">0</b> aset · <b id="qDone">0</b> selesai · <b id="qErr">0</b> gagal · <b id="qWarn">0</b> perlu dicek</span><button class="btn sm primary" id="reviewOpen" type="button" title="Tinjau hasil satu per satu dengan keyboard, yang paling berisiko dulu" disabled>⚡ Tinjau cepat</button></div>
       <div class="queue-tools">
         <select id="queueFilter" aria-label="Filter antrean">
-          <option value="all">Semua</option><option value="pending">Belum diproses</option><option value="error">Gagal</option><option value="attention">Perlu dicek</option><option value="approved">Disetujui</option><option value="done">Selesai</option><option value="folder">Dari folder</option>
+          <option value="all">Semua</option><option value="pending">Belum diproses</option><option value="error">Gagal</option><option value="batch">Menunggu batch</option><option value="attention">Perlu dicek</option><option value="approved">Disetujui</option><option value="done">Selesai</option><option value="folder">Dari folder</option>
         </select>
         <input id="queueSearch" type="search" placeholder="Cari nama file / judul…" aria-label="Cari" />
       </div>
@@ -156,7 +158,7 @@
     </article>
   </section>
 
-  <footer class="footer"><div>Stock Metadata Studio v0.7.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
+  <footer class="footer"><div>Stock Metadata Studio v0.8.0 · Rust + Axum · berjalan lokal di komputer Anda.<br/>Mode AI mengirim pratinjau gambar (768/1024 px) ke penyedia yang Anda pilih memakai API key Anda.</div>
     <div style="text-align:right">Bukan alat persetujuan resmi platform. Selalu tinjau sebelum submit.<br/><a href="https://helpx.adobe.com/stock/contributor/help/csv-upload.html" target="_blank" rel="noreferrer">Panduan CSV Adobe Stock ↗</a></div></footer>
 </div>
 

@@ -6,6 +6,7 @@
 //! FFmpeg, the window shell) live in the binary.
 
 pub mod ai;
+pub mod batch;
 pub mod config;
 pub mod embed;
 pub mod export;
