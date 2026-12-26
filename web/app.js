@@ -486,10 +486,10 @@ async function processItem(item) {
 }
 function noPreviewReason(item) {
   const ext = extOf(item.filename);
-  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript || WEB ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu ↻ Ulangi.`;
-  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : WEB ? 'Seret ulang file, atau seret JPG bernama sama (frame dari video)' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu ↻ Ulangi.`;
+  if (VECTOR_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${(item.previewError || `${ext.toUpperCase()} ini tidak punya pratinjau tersemat.`).replace(/^[^:]+\.(eps|ai): /i, '')} Seret JPG bernama sama (${stemOf(item.filename)}.jpg)${settings?.ghostscript || WEB ? '' : ' atau pasang Ghostscript (gratis, lihat Pengaturan AI)'} lalu Generate ulang.`;
+  if (VIDEO_EXT.includes(ext)) return `AI hanya membaca nama file/petunjuk: ${item.previewError || CODEC_HELP} ${settings?.ffmpeg ? 'Seret ulang file' : WEB ? 'Seret ulang file, atau seret JPG bernama sama (frame dari video)' : 'Pasang FFmpeg (gratis, lihat Pengaturan AI) dan seret ulang file, atau seret JPG bernama sama (frame dari video)'}, lalu Generate ulang.`;
   if (item.previewError) return `AI hanya membaca nama file/petunjuk — ${item.previewError}`;
-  return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu ↻ Ulangi.';
+  return 'AI hanya membaca nama file/petunjuk: pratinjau tidak tersimpan (mis. aset dari versi lama). Seret ulang file lalu Generate ulang.';
 }
 /** `wanted` lets a caller take an asset back before its turn comes. */
 async function run(targets, wanted = () => true) {
@@ -588,7 +588,7 @@ function pendingItems() { return items.filter(i => i.status === 'pending' || i.s
 function updateRunLabel() {
   if (running) return;
   const n = pendingItems().length;
-  $('#runBtn').textContent = n ? `Generate metadata (${n} aset) ↗` : 'Generate metadata ↗';
+  $('#runBtn').textContent = n ? `Generate metadata (${n} aset)` : 'Generate metadata';
   updateEstimate();
 }
 function setRunning(on) {
@@ -711,7 +711,7 @@ function visibleItems() {
 function queueRow(item) {
   const [label, cls] = STATUS[item.status] || STATUS.pending;
   const sub = item.status === 'error' ? item.error : item.meta?.title || item.hint || item.previewError || (item.files?.length > 1 ? item.files.join(' + ') : (item.hasPreview ? 'Siap dianalisis' : 'Tanpa pratinjau'));
-  return el('div', { class: `qi${item.uid === selected ? ' sel' : ''}`, 'data-uid': item.uid, onclick: () => select(item.uid) },
+  return el('div', { class: `qi${item.uid === selected ? ' sel' : ''}`, role: 'option', 'aria-selected': String(item.uid === selected), 'data-uid': item.uid, onclick: () => select(item.uid) },
     thumbEl(item), el('div', {}, el('div', { class: 'name', text: item.filename || '(tanpa nama file)', title: item.path || item.filename }), el('div', { class: 'sub', text: sub, title: sub })),
     scoreBadge(item), el('span', { class: `badge ${cls}`, text: isApproved(item) ? '✓ Disetujui' : label }));
 }
@@ -727,14 +727,31 @@ function updateCounts() {
   updateRunLabel();
   $('#qCount').textContent = items.length; $('#qDone').textContent = items.filter(i => i.status === 'done').length; $('#qErr').textContent = items.filter(i => i.status === 'error').length;
   const need = items.filter(needsReview).length;
-  $('#qWarn').textContent = need; $('#reviewOpen').textContent = need ? `⚡ Tinjau cepat (${need})` : '⚡ Tinjau cepat';
+  $('#qWarn').textContent = need; $('#reviewOpen').textContent = need ? `Tinjau cepat (${need})` : 'Tinjau cepat';
   $('#reviewOpen').disabled = !items.some(reviewable);
   $('#embedBtn').disabled = !items.some(canWriteFile);
+  document.body.classList.toggle('has-items', items.length > 0);
+  renderQueueBar();
+}
+/** The queue at a glance: one segment per state, as wide as its share of the assets. */
+function renderQueueBar() {
+  const n = { ok: 0, warn: 0, error: 0, batch: 0 };
+  for (const i of items) {
+    if (i.status === 'error') n.error++;
+    else if (i.status === 'batch') n.batch++;
+    else if (i.status === 'done') needsReview(i) ? n.warn++ : n.ok++;
+  }
+  $('#qBar').replaceChildren(...Object.entries(n).filter(([, c]) => c).map(([k, c]) => { const seg = el('i', { class: `seg-${k}` }); seg.style.width = `${c / items.length * 100}%`; return seg; }));
+}
+/** What the closed settings hold, so nobody has to open them to check. */
+function renderOptsSummary() {
+  const text = (id) => $(id).selectedOptions[0]?.textContent || '';
+  $('#optsSummary').textContent = [opts.engine === 'local' ? 'Lokal' : 'AI Vision', text('#language'), `${$('#keywordTarget').value} keyword`].join(', ');
 }
 
 // ------------------------------------------------------------------ rendering: editor
 const current = () => items.find(i => i.uid === selected);
-function select(id) { selected = id; $$('.qi').forEach(n => n.classList.toggle('sel', n.dataset.uid === id)); renderEditor(); }
+function select(id) { selected = id; $$('.qi').forEach(n => { const on = n.dataset.uid === id; n.classList.toggle('sel', on); n.setAttribute('aria-selected', String(on)); }); renderEditor(); }
 function renderEditor() {
   const item = current();
   $('#emptyState').classList.toggle('hidden', !!item); $('#editor').classList.toggle('on', !!item);
@@ -745,7 +762,7 @@ function renderEditor() {
   pv.style.backgroundImage = pvSrc ? `url("${pvSrc}")` : '';
   pv.textContent = pvSrc ? '' : (extOf(item.filename) || 'TEKS').toUpperCase();
   const [label, cls] = STATUS[item.status] || STATUS.pending; const st = $('#edStatus'); st.textContent = label; st.className = `badge ${cls}`;
-  setVal('#edFilename', item.filename); setVal('#edHint', item.hint); $('#edKind').value = item.kind;
+  $('#edName').textContent = item.filename || '(tanpa nama file)'; setVal('#edFilename', item.filename); setVal('#edHint', item.hint); $('#edKind').value = item.kind;
   $('#edFilename').readOnly = item.source === 'folder';
   const ep = $('#edPath'); ep.classList.toggle('hidden', !item.path); ep.textContent = item.path ? `📁 ${item.path}${item.embeddedAt ? ' · ✓ metadata sudah ditulis ke file' : ''}` : '';
   setVal('#edTitle', m.title); setVal('#edDesc', m.description); $('#edCategory').value = String(m.category_id || 8);
@@ -818,7 +835,7 @@ function parseCustomColumns() {
 function qcErrorsCount(list) { return list.filter(i => i.qc?.platform === currentPlatform().id && i.qc.issues.some(x => x.level === 'error')).length; }
 async function exportCsv() {
   const format = opts.exportFormat;
-  if (format === 'istock') return notify('iStock/Getty tidak memakai CSV. Buka aset lewat tab Folder, lalu tekan ✎ Tulis ke file.', 'info');
+  if (format === 'istock') return notify('iStock/Getty tidak memakai CSV. Buka aset lewat tab Folder, lalu tekan Tulis ke file.', 'info');
   const done = items.filter(i => i.meta && i.meta.title);
   if (!done.length) return notify('Belum ada metadata untuk diekspor.', 'error');
   const errs = qcErrorsCount(done);
@@ -956,9 +973,9 @@ async function cancelBatch(job) {
 }
 function renderBatches() {
   const n = pendingItems().length, b = $('#batchBtn');
-  b.classList.toggle('hidden', !batchReady() || running); b.disabled = !n; b.textContent = n ? `🌙 Kirim ${n} aset sebagai batch (±50% lebih murah)` : '🌙 Kirim sebagai batch (±50% lebih murah)';
+  b.classList.toggle('hidden', !batchReady() || running); b.disabled = !n; b.textContent = n ? `Kirim ${n} aset sebagai batch (±50% lebih murah)` : 'Kirim sebagai batch (±50% lebih murah)';
   $('#batchList').replaceChildren(...batches.map(job => el('div', { class: 'batch-job' },
-    el('div', {}, el('b', { text: `🌙 ${provLabel(job.provider)} · ${job.items.length} aset` }),
+    el('div', {}, el('b', { text: `${provLabel(job.provider)} · ${job.items.length} aset` }),
       el('span', { class: 'meta-line', text: ` dikirim ${new Date(job.at).toLocaleString('id', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${job.cancelling ? 'membatalkan…' : job.done ? `${job.done} diproses` : 'menunggu penyedia'}` }),
       ...(job.note ? [el('p', { class: 'hint', text: `⚠ Belum bisa dicek: ${job.note}` })] : [])),
     el('span', {}, el('button', { class: 'linkbtn', type: 'button', disabled: checking ? '' : null, text: checking ? 'Mengecek…' : 'Cek sekarang', onclick: checkBatches }), ...(job.cancelling ? [] : [document.createTextNode(' · '), el('button', { class: 'linkbtn', type: 'button', text: 'Batalkan', onclick: () => cancelBatch(job) })])))));
@@ -1302,6 +1319,7 @@ function deletePreset() {
 // ------------------------------------------------------------------ settings
 function renderEngine() {
   $$('#engineSeg button').forEach(b => b.classList.toggle('on', b.dataset.engine === opts.engine));
+  renderOptsSummary();
   const p = settings?.provider, ps = p && settings.providers[p];
   if (opts.engine === 'local') {
     $('#engineText').textContent = 'Mesin lokal · offline'; $('#engineDot').className = 'dot off';
@@ -1444,6 +1462,7 @@ function bindOptions() {
   syncOptionInputs();
 }
 function onOptsChanged(key) {
+  renderOptsSummary();
   $('#aiGenBox').classList.toggle('hidden', !opts.aiGenerated);
   $('#vecteezyLicense').classList.toggle('hidden', opts.exportFormat !== 'vecteezy');
   $('#customEdit').classList.toggle('hidden', opts.exportFormat !== 'custom');
@@ -1519,6 +1538,9 @@ function wire() {
     ({ title: () => copyText(m.title, 'Title'), description: () => copyText(m.description, 'Deskripsi'), keywords: () => copyText(m.keywords.join(', '), 'Keywords'), all: () => copyText(itemText(it), 'Metadata') })[b.dataset.copy]();
   }));
   const nav = (d) => { const vis = visibleItems(); const list = vis.includes(current()) ? vis : items; const i = list.indexOf(current()); const next = list[i + d]; if (next) { select(next.uid); $(`.qi[data-uid="${next.uid}"]`)?.scrollIntoView({ block: 'nearest' }); } };
+  $('#queue').addEventListener('keydown', e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d && !e.altKey) { e.preventDefault(); nav(d); } });
+  const box = $('#optsBox'); box.open = localStorage.getItem('sms.v2.optsOpen') === '1';
+  box.addEventListener('toggle', () => localStorage.setItem('sms.v2.optsOpen', box.open ? '1' : '0'));
   $('#prevBtn').addEventListener('click', () => nav(-1));
   $('#nextBtn').addEventListener('click', () => nav(1));
   document.addEventListener('keydown', e => {

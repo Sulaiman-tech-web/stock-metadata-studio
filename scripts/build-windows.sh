@@ -11,6 +11,14 @@ VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 APP=dist/app
 OUT=dist
 
+# Code signing (optional): SMS_SIGN is the absolute path of a program that signs the file given as its
+# only argument in place, whatever the certificate provider. The app, the uninstaller and the
+# installer are signed; WebView2Loader.dll already carries Microsoft's signature.
+SIGN=${SMS_SIGN:-}
+sign() { [ -z "$SIGN" ] || "$SIGN" "$1"; }
+NSIS_SIGN=()
+[ -z "$SIGN" ] || NSIS_SIGN=(-DSIGN="$SIGN")
+
 cargo build --release --target "$TARGET"
 
 # Microsoft's redistributable WebView2 loader ships inside the webview2-com-sys crate.
@@ -23,6 +31,7 @@ LOADER="$WV2_DIR/x64/WebView2Loader.dll"
 
 rm -rf "$APP" && mkdir -p "$APP"
 cp "target/$TARGET/release/stock_metadata_studio.exe" "$APP/StockMetadataStudio.exe"
+sign "$APP/StockMetadataStudio.exe"
 cp "$LOADER" "$APP/WebView2Loader.dll"
 cat > "$APP/README.txt" <<EOF
 Stock Metadata Studio $VERSION (Windows)
@@ -42,7 +51,8 @@ EOF
 sed -i 's/$/\r/' "$APP/README.txt"
 
 # Installer
-makensis -V2 -DVERSION="$VERSION" -DSRC="../$APP" -DOUTFILE="../$OUT/StockMetadataStudio-Setup-$VERSION.exe" installer/installer.nsi
+makensis -V2 "${NSIS_SIGN[@]}" -DVERSION="$VERSION" -DSRC="../$APP" -DOUTFILE="../$OUT/StockMetadataStudio-Setup-$VERSION.exe" installer/installer.nsi
+sign "$OUT/StockMetadataStudio-Setup-$VERSION.exe"
 
 # Portable zip
 rm -f "$OUT/StockMetadataStudio-Portable-$VERSION.zip"

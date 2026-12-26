@@ -489,7 +489,7 @@ function adaptUi(health) {
   if (!health.folder_picker) {
     document.querySelector('#scanBtn').disabled = true;
     const hint = document.querySelector('#modeFolder .hint');
-    if (hint) hint.textContent = 'Mode Folder (baca & tulis langsung ke file di komputer) butuh Chrome atau Edge versi desktop. Di browser ini, seret file lewat tab File: hasil "✎ Tulis ke file" diunduh sebagai ZIP.';
+    if (hint) hint.textContent = 'Mode Folder (baca & tulis langsung ke file di komputer) butuh Chrome atau Edge versi desktop. Di browser ini, seret file lewat tab File: hasil "Tulis ke file" diunduh sebagai ZIP.';
   }
   // index.html is shared with the desktop app, where keys and results live in local files.
   const keyInfo = document.querySelector('#setTitle + .panel-sub');
