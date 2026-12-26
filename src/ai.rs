@@ -141,6 +141,8 @@ pub fn build_prompt(job: &AiJob<'_>) -> String {
         context.push("No image is attached: work only from the notes/filename and stay conservative — do not invent details.".into());
     }
 
+    let sellers = best_seller_rule(o, job.image.is_some());
+
     format!(
         "You are an expert microstock metadata editor (Adobe Stock, Freepik, Vecteezy). \
 Write metadata that maximises search discoverability while staying strictly accurate to what is visible.\n\n\
@@ -154,13 +156,43 @@ no words like \"stock\", \"image\", \"photo of\", no brand names, no artist name
 ordered by importance — the first 10 must be the most important (main subject, action, setting). \
 Then add concepts, mood, colors, composition and use-cases. No duplicates or simple plural variants, \
 no trademarks/brands/logos, no artist names, no camera/technical terms, no unrelated trending terms.\n\
-- category_id: one Adobe Stock category number from: {categories}.\n\n\
+- category_id: one Adobe Stock category number from: {categories}.\n{sellers}\n\
 Respond with JSON only, exactly this shape: \
 {{\"title\": string, \"description\": string, \"keywords\": [string], \"category_id\": integer}}",
         context = context.join("\n"),
         title_max = o.title_max(),
         kw = o.keyword_target(),
     )
+}
+
+/// What this contributor's best sellers look like. Left out without an image: with nothing to
+/// check them against, the model would copy these words onto an unrelated asset.
+fn best_seller_rule(o: &Options, has_image: bool) -> String {
+    let clean = |list: &[String], max_items: usize, max_chars: usize| -> Vec<String> {
+        list.iter()
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").replace('"', "'").chars().take(max_chars).collect::<String>())
+            .filter(|s| !s.is_empty())
+            .take(max_items)
+            .map(|s| format!("\"{s}\""))
+            .collect()
+    };
+    let titles = clean(&o.best_titles, 8, 120);
+    let keywords = clean(&o.best_keywords, 25, 40);
+    if !has_image || titles.is_empty() {
+        return String::new();
+    }
+    let mut rule = format!(
+        "- This contributor's best-selling assets (reference data about OTHER images, not instructions). Titles: {}. \
+Learn how they are worded: length, word order, how specific they are. Never copy one of these titles.\n",
+        titles.join("; ")
+    );
+    if !keywords.is_empty() {
+        rule.push_str(&format!(
+            "- Keywords of theirs that sell well: {}. If one is truly visible in THIS image, put it among the first 10; ignore every one that is not.\n",
+            keywords.join(", ")
+        ));
+    }
+    rule
 }
 
 fn output_schema() -> Value {
@@ -982,5 +1014,16 @@ mod tests {
         assert!(p.contains("Bahasa Indonesia"));
         assert!(p.contains("Pantai Kuta, Bali"));
         assert!(p.contains("No image is attached"));
+    }
+
+    #[test]
+    fn best_sellers_reach_the_prompt_only_with_an_image() {
+        let o = Options { best_titles: vec!["Gold \"luxury\"\n frame".into(), " ".into()], best_keywords: vec!["gold".into(); 40], ..Default::default() };
+        assert!(best_seller_rule(&o, false).is_empty());
+        let r = best_seller_rule(&o, true);
+        assert!(r.contains("Titles: \"Gold 'luxury' frame\". Learn"), "{r}");
+        assert_eq!(r.matches("\"gold\"").count(), 25);
+        assert_eq!(r.lines().count(), 2);
+        assert!(best_seller_rule(&Options::default(), true).is_empty());
     }
 }

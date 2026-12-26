@@ -60,6 +60,10 @@ pub struct Options {
     pub keyword_target: usize,
     pub title_max: usize,
     pub ai_generated: bool,
+    /// From the contributor's sales reports: titles to learn the wording from, and keywords of
+    /// assets that sell above their average. Empty when the feature is off.
+    pub best_titles: Vec<String>,
+    pub best_keywords: Vec<String>,
 }
 
 impl Options {
