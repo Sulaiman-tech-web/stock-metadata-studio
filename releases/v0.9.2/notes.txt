@@ -1,0 +1,1 @@
+Pengaturan AI menutup sendiri setelah disimpan
