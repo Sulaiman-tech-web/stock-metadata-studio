@@ -1563,7 +1563,19 @@ function wire() {
     } catch (e) { notify(e.message, 'error', '#setNotice'); }
     finally { b.disabled = false; b.textContent = '↻ Ambil daftar terbaru dari API'; }
   });
-  $('#saveSettings').addEventListener('click', async () => { try { await saveSettings(); notify('Pengaturan disimpan.', 'success', '#setNotice'); if (opts.engine !== 'ai') { opts.engine = 'ai'; persist(); renderEngine(); } } catch (e) { notify(e.message, 'error', '#setNotice'); } });
+  $('#saveSettings').addEventListener('click', async () => {
+    const b = $('#saveSettings'); if (b.disabled) return; b.disabled = true;
+    try {
+      await saveSettings();
+      if (opts.engine !== 'ai') { opts.engine = 'ai'; persist(); renderEngine(); }
+      const p = settings.provider, ps = settings.providers[p];
+      // Without a key the AI cannot run yet: stay open and say so.
+      if (!ps.usable) return notify('Pengaturan tersimpan, tetapi API key atau endpoint belum diisi.', 'info', '#setNotice');
+      closeModals(); $('#openSettings').focus();
+      notify(`Pengaturan disimpan: ${provLabel(p)} · ${ps.model}.`);
+    } catch (e) { notify(e.message, 'error', '#setNotice'); }
+    finally { b.disabled = false; }
+  });
   $('#clearKey').addEventListener('click', async () => { if (!confirm('Hapus API key tersimpan untuk penyedia ini?')) return; try { await saveSettings({ clear_key: true, api_key: '' }); notify('API key dihapus.', 'success', '#setNotice'); } catch (e) { notify(e.message, 'error', '#setNotice'); } });
   $('#testBtn').addEventListener('click', async () => {
     const b = $('#testBtn'); b.disabled = true; b.textContent = 'Menguji…';
