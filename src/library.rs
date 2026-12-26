@@ -332,6 +332,12 @@ impl Cache {
         Ok(bytes)
     }
 
+    /// The stored preview (up to `PREVIEW_PX`), for looking at an asset closely in the UI.
+    pub fn preview(&self, uid: &str) -> Result<Vec<u8>, String> {
+        let path = self.preview_path(uid).ok_or("ID aset tidak valid.")?;
+        std::fs::read(path).map_err(|_| "Pratinjau belum ada.".to_string())
+    }
+
     /// JPEG for the AI request, at most `max_px` on the long side. Blocking.
     pub fn analysis_jpeg(&self, uid: &str, max_px: u32) -> Option<Vec<u8>> {
         crate::imaging::analysis_jpeg(&std::fs::read(self.preview_path(uid)?).ok()?, max_px)
